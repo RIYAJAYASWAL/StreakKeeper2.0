@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -19,62 +19,11 @@ import {
   Tag,
   User,
 } from 'lucide-react';
+import { api } from '@/lib/api';
 import { useToast } from '@/components/ui/Toast';
 import { Skeleton } from '@/components/ui/Skeleton';
-
-const categoryMeta: Record<
-  string,
-  {
-    gradient: string;
-    tags: string[];
-    accent: string;
-    bgAccent: string;
-    icon: string;
-  }
-> = {
-  FITNESS: {
-    gradient: 'from-amber-400 via-orange-500 to-rose-500',
-    tags: ['#Fitness', '#Wellness', '#Discipline'],
-    accent: 'text-amber-700',
-    bgAccent: 'bg-amber-50 border-amber-200/60',
-    icon: '⚡',
-  },
-  MINDFULNESS: {
-    gradient: 'from-indigo-400 via-purple-500 to-pink-500',
-    tags: ['#Mindfulness', '#Peace', '#Stillness'],
-    accent: 'text-purple-700',
-    bgAccent: 'bg-purple-50 border-purple-200/60',
-    icon: '✨',
-  },
-  PRODUCTIVITY: {
-    gradient: 'from-cyan-400 via-blue-500 to-indigo-600',
-    tags: ['#Productivity', '#SelfCare', '#Focus'],
-    accent: 'text-sky-700',
-    bgAccent: 'bg-sky-50 border-sky-200/60',
-    icon: '🚀',
-  },
-  LEARNING: {
-    gradient: 'from-emerald-400 via-teal-500 to-cyan-600',
-    tags: ['#Learning', '#Reading', '#Growth'],
-    accent: 'text-emerald-700',
-    bgAccent: 'bg-emerald-50 border-emerald-200/60',
-    icon: '📚',
-  },
-  HEALTH: {
-    gradient: 'from-rose-400 via-pink-500 to-amber-500',
-    tags: ['#Health', '#Nutrition', '#Vitality'],
-    accent: 'text-rose-700',
-    bgAccent: 'bg-rose-50 border-rose-200/60',
-    icon: '🌱',
-  },
-  OTHER: {
-    gradient: 'from-slate-400 via-slate-600 to-navy-900',
-    tags: ['#Reflections', '#Habits', '#Consistency'],
-    accent: 'text-slate-700',
-    bgAccent: 'bg-slate-50 border-slate-200/60',
-    icon: '📓',
-  },
-};
+import { DEMO_JOURNALS, JOURNAL_CATEGORY_META as categoryMeta } from '@/lib/demoJournals';
+import { useSharedHabits } from '@/lib/habitsStore';
 
 export default function JournalDetailPage() {
   const params = useParams();
@@ -82,38 +31,74 @@ export default function JournalDetailPage() {
   const queryClient = useQueryClient();
   const { error: showErrorToast, success: showSuccessToast } = useToast();
   const journalId = params?.id as string;
+  const { claimDailyJournalReadXp } = useSharedHabits();
+  const [earnedXpNow, setEarnedXpNow] = useState(false);
+  const processedJournalRef = useRef<string | null>(null);
 
   // Fetch journal details
   const { data: journal, isLoading, error } = useQuery({
     queryKey: ['journal', journalId],
     queryFn: async () => {
+      if (journalId.startsWith('demo-')) {
+        return DEMO_JOURNALS.find((j) => j.id === journalId) || DEMO_JOURNALS[0];
+      }
       const res = await fetch(`/api/journals/${journalId}`);
       if (!res.ok) {
         throw new Error('Journal not found');
       }
-      return res.json();
+      const json = await res.json();
+      return json?.data ?? json;
     },
     enabled: !!journalId,
   });
 
-  // Call POST /api/journals/:id/read on mount as required
+  // Call POST /api/journals/:id/read on mount and award +5 XP once per day
   const markAsReadMutation = useMutation({
     mutationFn: async () => {
       const res = await fetch(`/api/journals/${journalId}/read`, {
         method: 'POST',
       });
-      return res.json();
+      const json = await res.json();
+      return json?.data ?? json;
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ['journal-read-status'] });
+      if (data?.xpAwarded) {
+        const claimedLocally = claimDailyJournalReadXp();
+        if (claimedLocally) {
+          setEarnedXpNow(true);
+          showSuccessToast('+5 XP earned for reading today\'s journal!', 'Daily Reading Reward');
+        }
+        queryClient.invalidateQueries({ queryKey: ['user-profile'] });
+      }
     },
   });
 
+  const { mutate: markAsRead } = markAsReadMutation;
+
   useEffect(() => {
-    if (journalId && !journalId.startsWith('demo-')) {
-      markAsReadMutation.mutate();
+    if (!journalId || processedJournalRef.current === journalId) return;
+    processedJournalRef.current = journalId;
+
+    if (journalId.startsWith('demo-')) {
+      const awarded = claimDailyJournalReadXp();
+      if (awarded) {
+        setEarnedXpNow(true);
+        showSuccessToast('+5 XP earned for reading today\'s journal!', 'Daily Reading Reward');
+        api.me
+          .addXp({ amount: 5, action: 'READ_JOURNAL' })
+          .then(() => {
+            queryClient.invalidateQueries({ queryKey: ['user-profile'] });
+            queryClient.invalidateQueries({ queryKey: ['journal-read-status'] });
+          })
+          .catch(() => {
+            // Keep local XP award if offline/unauthenticated
+          });
+      }
+    } else {
+      markAsRead();
     }
-  }, [journalId]);
+  }, [journalId, claimDailyJournalReadXp, queryClient, showSuccessToast, markAsRead]);
 
   const meta = categoryMeta[journal?.category || 'OTHER'] || categoryMeta.OTHER;
 
@@ -134,41 +119,8 @@ export default function JournalDetailPage() {
     );
   }
 
-  // Handle demo or fallback if journal not found in DB
-  const fallbackJournals: Record<string, any> = {
-    'demo-1': {
-      id: 'demo-1',
-      title: 'Finding Balance in My Routine',
-      body: 'Over the past two weeks, balancing intense work hours with daily evening mindfulness has transformed my resting heart rate and sleep clarity.\n\nKey takeaways:\n1. Consistent small efforts compound faster than periodic marathons.\n2. Protecting 15 minutes before bed prepares the nervous system for restorative sleep.\n3. Keep going even when momentum dips!',
-      category: 'MINDFULNESS',
-      visibility: 'PUBLIC',
-      createdAt: new Date().toISOString(),
-      author: { name: 'Aarav' },
-      imageUrl: '/images/finding-balance.png',
-    },
-    'demo-2': {
-      id: 'demo-2',
-      title: 'Small Changes, Big Results',
-      body: 'Waking up just 20 minutes earlier to organize my top three needle-moving tasks before opening emails reduced daily fatigue by half.\n\nKey takeaways:\n1. Focus on tiny daily habit shifts.\n2. Momentum breeds energy and discipline.\n3. Action before motivation every time.',
-      category: 'PRODUCTIVITY',
-      visibility: 'PUBLIC',
-      createdAt: new Date().toISOString(),
-      author: { name: 'Aarav' },
-      imageUrl: '/images/small-changes.png',
-    },
-    'demo-3': {
-      id: 'demo-3',
-      title: 'My 30-Day Fitness Journey',
-      body: 'Completed 30 consecutive days of outdoor intervals. The habit tracking streaks kept me accountable on chilly rainy mornings!\n\nKey takeaways:\n1. Small continuous efforts beat intermittent bursts.\n2. Tracking progress builds real momentum.\n3. Celebrate each active day!',
-      category: 'FITNESS',
-      visibility: 'PUBLIC',
-      createdAt: new Date().toISOString(),
-      author: { name: 'Neha' },
-      imageUrl: '/images/fitness-journey.png',
-    },
-  };
-
-  const displayJournal = journal || fallbackJournals[journalId] || fallbackJournals['demo-1'];
+  const displayJournal =
+    journal || DEMO_JOURNALS.find((j) => j.id === journalId) || DEMO_JOURNALS[0];
 
   return (
     <div className="relative min-h-[calc(100vh-2rem)] pb-20">
@@ -201,10 +153,14 @@ export default function JournalDetailPage() {
         <div className="bg-emerald-50/90 border border-emerald-200/70 rounded-2xl p-3 flex items-center justify-between gap-3 text-emerald-950 text-xs sm:text-sm font-bold shadow-2xs">
           <div className="flex items-center gap-2">
             <CheckCircle2 className="w-4.5 h-4.5 text-emerald-600 shrink-0" />
-            <span>Entry read! +5 XP counted towards today&apos;s consistency goal.</span>
+            <span>
+              {earnedXpNow
+                ? 'Entry read! +5 XP added to your score for today.'
+                : 'Entry read! Daily +5 XP already claimed for today (once per 24h).'}
+            </span>
           </div>
           <span className="shrink-0 text-[11px] font-black px-2.5 py-0.5 rounded-full bg-emerald-200/70 text-emerald-900">
-            Streak Active
+            {earnedXpNow ? '+5 XP' : '1/1 Today'}
           </span>
         </div>
 
@@ -326,12 +282,12 @@ export default function JournalDetailPage() {
                 className="flex items-center gap-1.5 text-xs font-bold hover:text-rose-600 transition-colors py-1 px-2.5 rounded-lg hover:bg-rose-50"
               >
                 <Heart className="w-4 h-4 text-slate-400 hover:text-rose-500" />
-                <span>24 Likes</span>
+                <span>{displayJournal.likeCount ?? displayJournal.likesCount ?? 24} Likes</span>
               </button>
 
               <div className="flex items-center gap-1.5 text-xs font-bold py-1 px-2.5">
                 <MessageCircle className="w-4 h-4 text-slate-400" />
-                <span>6 Comments</span>
+                <span>{displayJournal.commentCount ?? displayJournal.commentsCount ?? 6} Comments</span>
               </div>
             </div>
           </div>

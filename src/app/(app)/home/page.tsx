@@ -17,7 +17,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, HabitItem } from '@/lib/api';
 import { useToast } from '@/components/ui/Toast';
 import { Skeleton } from '@/components/ui/Skeleton';
-import { useSharedHabits } from '@/lib/habitsStore';
+import { useSharedHabits, syncHabitCompletionWithServer } from '@/lib/habitsStore';
 
 // Level title mapping
 const LEVEL_TITLES: Record<number, string> = {
@@ -169,11 +169,19 @@ export default function HomePage() {
     habits: sharedHabits,
     toggleHabit: toggleSharedHabit,
     incrementHabit: incrementSharedHabit,
+    syncServerHabits,
     completedToday: sharedCompletedToday,
     maxStreak: sharedMaxStreak,
     xp: sharedXp,
     level: sharedLevel,
   } = useSharedHabits();
+
+  // Merge server-fetched habits into the shared store without removing existing habits
+  useEffect(() => {
+    if (Array.isArray(habitsData)) {
+      syncServerHabits(habitsData);
+    }
+  }, [habitsData, syncServerHabits]);
 
   // Helper to check if a habit has restorable missed days
   const isHabitRestorable = (status: any, habitId: string): boolean => {
@@ -297,7 +305,7 @@ export default function HomePage() {
     aiInsightData?.content ||
     "You've been consistent with your reading habit! Try adding short bursts of meditation in the evening to improve your sleep.";
 
-  // Direct toggle on checkbox click
+  // Direct toggle on checkbox or Mark Done button click
   const handleToggleHabit = async (habitId: string) => {
     const habit = displayHabits.find((h) => h.id === habitId);
     if (!habit) return;
@@ -310,31 +318,7 @@ export default function HomePage() {
       habit.name
     );
 
-    // Persist XP update to backend
-    try {
-      await api.me.addXp({
-        amount: willBeCompleted ? 10 : -10,
-        habitId,
-        action: willBeCompleted ? 'CHECK_IN' : 'REVERT',
-      });
-    } catch (err: any) {
-      console.warn('Backend XP update error', err);
-    }
-
-    // Refresh user profile, habits, and heatmap
-    queryClient.invalidateQueries({ queryKey: ['user-profile'] });
-    queryClient.invalidateQueries({ queryKey: ['habits'] });
-    queryClient.invalidateQueries({ queryKey: ['habit-heatmap'] });
-    queryClient.invalidateQueries({ queryKey: ['triggers'] });
-
-    // If real server habit, also sync checkin
-    if (!habitId.startsWith('demo-')) {
-      try {
-        await api.checkins.create(habitId);
-      } catch (err: any) {
-        console.warn('Backend checkin sync failed', err);
-      }
-    }
+    await syncHabitCompletionWithServer(habitId, willBeCompleted, queryClient);
   };
 
   // Step-by-step progress increment (clicking progress bar or number)
@@ -356,31 +340,9 @@ export default function HomePage() {
     );
 
     if (isNowComplete && !habit.isCompleted) {
-      try {
-        await api.me.addXp({ amount: 10, habitId, action: 'CHECK_IN' });
-      } catch (err: any) {
-        console.warn('Backend XP update error', err);
-      }
-      queryClient.invalidateQueries({ queryKey: ['user-profile'] });
-      queryClient.invalidateQueries({ queryKey: ['habits'] });
-      queryClient.invalidateQueries({ queryKey: ['habit-heatmap'] });
+      await syncHabitCompletionWithServer(habitId, true, queryClient);
     } else if (!isNowComplete && habit.isCompleted) {
-      try {
-        await api.me.addXp({ amount: -10, habitId, action: 'REVERT' });
-      } catch (err: any) {
-        console.warn('Backend XP update error', err);
-      }
-      queryClient.invalidateQueries({ queryKey: ['user-profile'] });
-      queryClient.invalidateQueries({ queryKey: ['habits'] });
-      queryClient.invalidateQueries({ queryKey: ['habit-heatmap'] });
-    }
-
-    if (!habitId.startsWith('demo-') && isNowComplete) {
-      try {
-        await api.checkins.create(habitId);
-      } catch (err: any) {
-        console.warn('Backend sync failed', err);
-      }
+      await syncHabitCompletionWithServer(habitId, false, queryClient);
     }
   };
 
@@ -604,15 +566,30 @@ export default function HomePage() {
                           </div>
                         </div>
 
-                        {/* Habit Counts on the right */}
-                        <button
-                          type="button"
-                          onClick={() => (hasProgress ? handleIncrementHabit(habit.id) : handleToggleHabit(habit.id))}
-                          title="Click to update progress"
-                          className="text-xs font-bold text-slate-600 hover:text-navy-950 font-mono shrink-0 cursor-pointer hover:bg-slate-100/70 px-1.5 py-0.5 rounded-md transition-colors"
-                        >
-                          {habit.currentCount}/{habit.targetCount}
-                        </button>
+                        {/* Habit Counts & Complete Button on the right */}
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => (hasProgress ? handleIncrementHabit(habit.id) : handleToggleHabit(habit.id))}
+                            title="Click to update progress"
+                            className="text-xs font-bold text-slate-600 hover:text-navy-950 font-mono cursor-pointer hover:bg-slate-100/70 px-1.5 py-0.5 rounded-md transition-colors"
+                          >
+                            {habit.currentCount}/{habit.targetCount}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleHabit(habit.id)}
+                            aria-label={habit.isCompleted ? `Completed ${habit.name}` : `Mark ${habit.name} completed`}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
+                              habit.isCompleted
+                                ? 'bg-emerald-500/15 text-emerald-700 border border-emerald-300/60 hover:bg-emerald-500/25'
+                                : 'bg-navy-900 text-white hover:bg-navy-800 shadow-2xs'
+                            }`}
+                          >
+                            <Check className="w-3 h-3 stroke-[2.5]" />
+                            <span>{habit.isCompleted ? 'Completed' : 'Mark Done'}</span>
+                          </button>
+                        </div>
                       </div>
                     );
                   })

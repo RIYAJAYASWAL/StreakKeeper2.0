@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -14,6 +14,7 @@ import {
   Target,
   Calendar,
   Flame,
+  Check,
   CheckCircle2,
   Snowflake,
 } from 'lucide-react';
@@ -27,7 +28,7 @@ import { Textarea } from '@/components/ui/Textarea';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { useToast } from '@/components/ui/Toast';
 import { getCategoryConfig } from '@/components/habits';
-import { useSharedHabits, computeWeeklyDots } from '@/lib/habitsStore';
+import { useSharedHabits, computeWeeklyDots, syncHabitCompletionWithServer } from '@/lib/habitsStore';
 
 // Fallback demo habits matching the current week and active streaks
 const DEFAULT_DEMO_HABITS: Array<HabitItem & { subtitle: string; streakDays: number; dots: ('COMPLETED' | 'FROZEN' | 'NONE')[] }> = [
@@ -107,7 +108,23 @@ export default function HabitsPage() {
 
   const [filter, setFilter] = useState<'ALL' | 'DAILY' | 'WEEKLY' | 'CUSTOM'>('ALL');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const { habits: sharedHabits } = useSharedHabits();
+  const {
+    habits: sharedHabits,
+    isLoaded: isSharedLoaded,
+    toggleHabit: toggleSharedHabit,
+    addServerHabit,
+    syncServerHabits,
+  } = useSharedHabits();
+
+  const handleToggleHabit = async (habit: any) => {
+    const willBeCompleted = !habit.isCompleted;
+    toggleSharedHabit(habit.id);
+    showSuccessToast(
+      willBeCompleted ? 'Habit completed! +10 XP' : 'Check-in reverted',
+      habit.name
+    );
+    await syncHabitCompletionWithServer(habit.id, willBeCompleted, queryClient);
+  };
 
   // Form State
   const [formData, setFormData] = useState({
@@ -125,7 +142,7 @@ export default function HabitsPage() {
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
 
   // 1. Fetch habits list
-  const { data: serverHabits, isLoading } = useQuery({
+  const { data: serverHabits, isLoading: isServerLoading } = useQuery({
     queryKey: ['habits'],
     queryFn: async () => {
       try {
@@ -136,6 +153,15 @@ export default function HabitsPage() {
       }
     },
   });
+
+  // Merge server habits with existing shared habits so neither disappears
+  useEffect(() => {
+    if (Array.isArray(serverHabits)) {
+      syncServerHabits(serverHabits);
+    }
+  }, [serverHabits, syncServerHabits]);
+
+  const isLoading = isServerLoading && !isSharedLoaded;
 
   // Calculate current week date range (Mon - Sun)
   const currentWeekRange = useMemo(() => {
@@ -164,15 +190,13 @@ export default function HabitsPage() {
     };
   }, []);
 
-  // Filtered habits list
+  // Filtered habits list (always preserves existing habits alongside newly created server habits)
   const displayedHabits = useMemo(() => {
-    const list = serverHabits && serverHabits.length > 0 ? serverHabits : sharedHabits;
-
-    return list.filter((h: any) => {
+    return sharedHabits.filter((h) => {
       if (filter === 'ALL') return true;
       return h.frequencyType === filter;
     });
-  }, [serverHabits, sharedHabits, filter]);
+  }, [sharedHabits, filter]);
 
   // Handle Form Validation matching backend rules
   const validateForm = () => {
@@ -232,6 +256,9 @@ export default function HabitsPage() {
       return api.habits.create(payload);
     },
     onSuccess: (data) => {
+      if (data?.habit) {
+        addServerHabit(data.habit);
+      }
       showSuccessToast('Habit created successfully!', data.habit?.name);
       queryClient.invalidateQueries({ queryKey: ['habits'] });
       setIsAddModalOpen(false);
@@ -367,6 +394,7 @@ export default function HabitsPage() {
               key={habit.id}
               habit={habit}
               weekRange={currentWeekRange}
+              onToggleComplete={() => handleToggleHabit(habit)}
               onClick={() => router.push(`/habits/${habit.id}`)}
             />
           ))
@@ -577,14 +605,15 @@ export default function HabitsPage() {
 interface HabitCardItemProps {
   habit: any;
   weekRange: { from: string; to: string; dates: string[] };
+  onToggleComplete: () => void;
   onClick: () => void;
 }
 
-function HabitCardItem({ habit, weekRange, onClick }: HabitCardItemProps) {
+function HabitCardItem({ habit, weekRange, onToggleComplete, onClick }: HabitCardItemProps) {
   const config = getCategoryConfig(habit.category);
 
   // Fetch checkins for this habit for the current week if real habit
-  const isDemo = String(habit.id).startsWith('demo-');
+  const isDemo = String(habit.id).startsWith('demo-') || String(habit.id).startsWith('local-');
 
   const { data: checkInsData } = useQuery({
     queryKey: ['habit-checkins', habit.id, weekRange.from, weekRange.to],
@@ -630,7 +659,7 @@ function HabitCardItem({ habit, weekRange, onClick }: HabitCardItemProps) {
     );
   }, [habit.dots, habit.isCompleted, habit.streak, habit.streakDays, isDemo, checkInsData, weekRange.dates]);
 
-  const streakCount = habit.streak?.current ?? habit.streakDays ?? 0;
+  const streakCount = habit.streakDays ?? habit.streak?.current ?? 0;
   const subtitle =
     habit.subtitle ||
     `${habit.frequencyType === 'DAILY' ? 'Daily' : habit.frequencyType === 'WEEKLY' ? `${habit.targetPerPeriod}x / week` : 'Custom'} · ${config.label}`;
@@ -664,10 +693,10 @@ function HabitCardItem({ habit, weekRange, onClick }: HabitCardItemProps) {
         </div>
       </div>
 
-      {/* Right: Mon-Sun 7 Dots + Chevron */}
+      {/* Right: Mon-Sun 7 Dots + Mark Completed Button + Chevron */}
       <div className="flex items-center gap-3 sm:gap-5 shrink-0">
         {/* 7 Small Dots with Mon-Sun Headers */}
-        <div className="flex items-center gap-1 sm:gap-2">
+        <div className="hidden sm:flex items-center gap-1 sm:gap-2">
           {DAY_LABELS.map((dayLabel, idx) => {
             const dotStatus = dots[idx] ?? 'NONE';
             return (
@@ -688,8 +717,26 @@ function HabitCardItem({ habit, weekRange, onClick }: HabitCardItemProps) {
           })}
         </div>
 
+        {/* Mark Completed Button */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleComplete();
+          }}
+          aria-label={habit.isCompleted ? `Completed ${habit.name}` : `Mark ${habit.name} completed`}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer shrink-0 ${
+            habit.isCompleted
+              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
+              : 'bg-navy-900 text-white hover:bg-navy-800 shadow-xs'
+          }`}
+        >
+          <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+          <span>{habit.isCompleted ? 'Completed' : 'Mark Done'}</span>
+        </button>
+
         {/* Chevron arrow */}
-        <ChevronRight className="w-5 h-5 text-slate-300 group-hover:text-navy-900 group-hover:translate-x-0.5 transition-all ml-1" />
+        <ChevronRight className="w-5 h-5 text-slate-300 group-hover:text-navy-900 group-hover:translate-x-0.5 transition-all" />
       </div>
     </div>
   );

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
+import { api, type HabitItem, type HabitStreak } from '@/lib/api';
 
 export interface SharedHabit {
   id: string;
@@ -14,6 +15,113 @@ export interface SharedHabit {
   streakDays: number;
   dots: ('COMPLETED' | 'FROZEN' | 'NONE')[]; // Mon -> Sun
   hasRestorableMissedDay?: boolean;
+  targetPerPeriod?: number | null;
+  daysOfWeek?: number[];
+  intervalDays?: number | null;
+  description?: string | null;
+  startDate?: string;
+  createdAt?: string;
+  streak?: HabitStreak | null;
+}
+
+const CATEGORY_LABELS: Record<string, string> = {
+  LEARNING: 'Learning',
+  FITNESS: 'Fitness',
+  HEALTH: 'Health',
+  MINDFULNESS: 'Mindfulness',
+  PRODUCTIVITY: 'Productivity',
+  QUIT_BAD_HABIT: 'Quit Bad Habit',
+  OTHER: 'Other',
+};
+
+export function formatHabitSubtitle(habit: {
+  frequencyType: string;
+  category: string;
+  targetPerPeriod?: number | null;
+}): string {
+  const freqLabel =
+    habit.frequencyType === 'DAILY'
+      ? 'Daily'
+      : habit.frequencyType === 'WEEKLY'
+        ? `${habit.targetPerPeriod ?? 3}x / week`
+        : 'Custom';
+  const catLabel = CATEGORY_LABELS[habit.category] || 'Other';
+  return `${freqLabel} · ${catLabel}`;
+}
+
+export function serverHabitToSharedHabit(
+  habit: HabitItem,
+  existing?: SharedHabit,
+  completedDatesForHabit?: string[]
+): SharedHabit {
+  const todayStr = getTodayDateStr();
+  const lastCountedStr = habit.streak?.lastCountedDate
+    ? String(habit.streak.lastCountedDate).slice(0, 10)
+    : null;
+  const completedInDates = Boolean(completedDatesForHabit?.includes(todayStr));
+  const completedOnServer = lastCountedStr === todayStr;
+
+  const isCompleted = existing
+    ? existing.isCompleted
+    : completedOnServer || completedInDates;
+
+  const serverStreak = habit.streak?.current ?? 0;
+  const streakDays = existing
+    ? existing.isCompleted
+      ? Math.max(serverStreak, existing.streakDays)
+      : existing.streakDays
+    : isCompleted
+      ? Math.max(1, serverStreak)
+      : serverStreak;
+
+  const targetCount = existing?.targetCount ?? 1;
+  const currentCount = isCompleted ? targetCount : (existing?.currentCount ?? 0);
+
+  return {
+    id: habit.id,
+    name: habit.name,
+    category: habit.category,
+    frequencyType: habit.frequencyType,
+    subtitle: formatHabitSubtitle(habit),
+    currentCount,
+    targetCount,
+    isCompleted,
+    streakDays,
+    dots: computeWeeklyDots(isCompleted, streakDays),
+    targetPerPeriod: habit.targetPerPeriod ?? null,
+    daysOfWeek: habit.daysOfWeek ?? [],
+    intervalDays: habit.intervalDays ?? null,
+    description: habit.description ?? null,
+    startDate: habit.startDate,
+    createdAt: habit.createdAt,
+    streak: habit.streak
+      ? {
+          ...habit.streak,
+          current: streakDays,
+          longest: Math.max(habit.streak.longest, streakDays),
+        }
+      : {
+          current: streakDays,
+          longest: streakDays,
+          lastCountedDate: isCompleted ? todayStr : null,
+        },
+  };
+}
+
+export function mergeHabitsWithServer(
+  currentHabits: SharedHabit[],
+  serverHabits: HabitItem[],
+  completedDates: Record<string, string[]> = {}
+): SharedHabit[] {
+  const byId = new Map(currentHabits.map((h) => [h.id, h]));
+  const mappedServer = serverHabits.map((sh) =>
+    serverHabitToSharedHabit(sh, byId.get(sh.id), completedDates[sh.id])
+  );
+  // Preserve starter/demo and local-only habits so creating a habit never removes existing habits
+  const localOrDemo = currentHabits.filter(
+    (h) => h.id.startsWith('demo-') || h.id.startsWith('local-')
+  );
+  return [...mappedServer, ...localOrDemo];
 }
 
 // Get today's index in Mon-Sun (0=Mon, 1=Tue, ..., 6=Sun)
@@ -135,6 +243,7 @@ export const INITIAL_DEMO_HABITS: SharedHabit[] = [
 const HABITS_STORAGE_KEY = 'streakkeeper_habits_v3';
 const XP_STORAGE_KEY = 'streakkeeper_xp_v3';
 const DATES_STORAGE_KEY = 'streakkeeper_dates_v3';
+const JOURNAL_READ_DATE_STORAGE_KEY = 'streakkeeper_journal_read_date_v3';
 const EVENT_NAME = 'streakkeeper-habits-sync-v3';
 
 export const LEVEL_THRESHOLDS = [0, 150, 350, 600, 850, 1150, 1500, 1900, 2350, 2850];
@@ -152,12 +261,12 @@ export function loadStoredHabits(): SharedHabit[] {
   if (typeof window === 'undefined') return INITIAL_DEMO_HABITS;
   try {
     const raw = localStorage.getItem(HABITS_STORAGE_KEY);
-    if (!raw) {
+    if (raw === null) {
       localStorage.setItem(HABITS_STORAGE_KEY, JSON.stringify(INITIAL_DEMO_HABITS));
       return INITIAL_DEMO_HABITS;
     }
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0) {
+    if (Array.isArray(parsed)) {
       let changed = false;
       const normalized = parsed.map((h: SharedHabit) => {
         const isDemo2 = h.id === 'demo-2';
@@ -234,6 +343,22 @@ export function loadStoredDates(): Record<string, string[]> {
   return initial;
 }
 
+export function loadLastJournalReadDate(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return localStorage.getItem(JOURNAL_READ_DATE_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function canClaimDailyJournalXp(
+  lastReadDate: string | null,
+  todayStr: string = getTodayDateStr()
+): boolean {
+  return lastReadDate !== todayStr;
+}
+
 export function saveState(
   habits: SharedHabit[],
   xp: number,
@@ -252,6 +377,7 @@ export function saveState(
           xp,
           level: levelFromXp(xp),
           dates,
+          lastJournalReadDate: loadLastJournalReadDate(),
         },
       })
     );
@@ -261,12 +387,118 @@ export function saveState(
 }
 
 /**
+ * Sync habit completion toggle and XP delta with backend endpoints and refresh queries.
+ */
+export async function syncHabitCompletionWithServer(
+  habitId: string,
+  willBeCompleted: boolean,
+  queryClient: { invalidateQueries: (opts: { queryKey: unknown[] }) => Promise<void> | void }
+) {
+  const isServerHabit = !habitId.startsWith('demo-') && !habitId.startsWith('local-');
+
+  if (isServerHabit && willBeCompleted) {
+    // createCheckIn already awards +10 XP on the backend; calling addXp too would double-award.
+    try {
+      await api.checkins.create(habitId);
+    } catch (err) {
+      console.warn('Backend checkin sync failed', err);
+    }
+  } else {
+    try {
+      await api.me.addXp({
+        amount: willBeCompleted ? 10 : -10,
+        habitId,
+        action: willBeCompleted ? 'CHECK_IN' : 'REVERT',
+      });
+    } catch (err) {
+      console.warn('Backend XP update error', err);
+    }
+  }
+
+  queryClient.invalidateQueries({ queryKey: ['user-profile'] });
+  queryClient.invalidateQueries({ queryKey: ['habits'] });
+  queryClient.invalidateQueries({ queryKey: ['habit-heatmap'] });
+  queryClient.invalidateQueries({ queryKey: ['habit-checkins', habitId] });
+  queryClient.invalidateQueries({ queryKey: ['habit-detail', habitId] });
+  queryClient.invalidateQueries({ queryKey: ['triggers'] });
+}
+
+/**
+ * Pure state transition for toggling or incrementing a habit's completion and XP (+10 / -10).
+ */
+export function applyHabitProgressTransition(
+  currentHabits: SharedHabit[],
+  currentXp: number,
+  currentDates: Record<string, string[]>,
+  habitId: string,
+  nextCount: number,
+  willBeCompleted: boolean,
+  todayStr: string = getTodayDateStr()
+): {
+  habits: SharedHabit[];
+  xp: number;
+  dates: Record<string, string[]>;
+} {
+  const targetHabit = currentHabits.find((h) => h.id === habitId);
+  if (!targetHabit) {
+    return { habits: currentHabits, xp: currentXp, dates: currentDates };
+  }
+
+  let xpDelta = 0;
+  if (willBeCompleted && !targetHabit.isCompleted) {
+    xpDelta = 10;
+  } else if (!willBeCompleted && targetHabit.isCompleted) {
+    xpDelta = -10;
+  }
+
+  const nextHabits = currentHabits.map((h) => {
+    if (h.id !== habitId) return h;
+
+    const newStreak =
+      willBeCompleted && !h.isCompleted
+        ? h.streakDays + 1
+        : !willBeCompleted && h.isCompleted
+          ? Math.max(0, h.streakDays - 1)
+          : h.streakDays;
+
+    const newDots = computeWeeklyDots(willBeCompleted, newStreak);
+
+    return {
+      ...h,
+      currentCount: nextCount,
+      isCompleted: willBeCompleted,
+      streakDays: newStreak,
+      dots: newDots,
+      streak: h.streak
+        ? {
+            ...h.streak,
+            current: newStreak,
+            longest: Math.max(h.streak.longest, newStreak),
+          }
+        : h.streak,
+    };
+  });
+
+  const nextXp = Math.max(0, currentXp + xpDelta);
+  const habitDates = currentDates[habitId] ? [...currentDates[habitId]] : [];
+  const nextHabitDates = willBeCompleted
+    ? habitDates.includes(todayStr)
+      ? habitDates
+      : [...habitDates, todayStr]
+    : habitDates.filter((d) => d !== todayStr);
+  const nextDates = { ...currentDates, [habitId]: nextHabitDates };
+
+  return { habits: nextHabits, xp: nextXp, dates: nextDates };
+}
+
+/**
  * Hook to read and interact with synchronized habits, XP, level, and heatmap dates
  */
 export function useSharedHabits() {
   const [habits, setHabits] = useState<SharedHabit[]>(INITIAL_DEMO_HABITS);
   const [xp, setXp] = useState<number>(450);
   const [completedDates, setCompletedDates] = useState<Record<string, string[]>>({});
+  const [lastJournalReadDate, setLastJournalReadDate] = useState<string | null>(null);
   const [isLoaded, setIsLoaded] = useState(false);
 
   useEffect(() => {
@@ -274,6 +506,7 @@ export function useSharedHabits() {
     setHabits(loadStoredHabits());
     setXp(loadStoredXp());
     setCompletedDates(loadStoredDates());
+    setLastJournalReadDate(loadLastJournalReadDate());
     setIsLoaded(true);
 
     const handleSync = (e: any) => {
@@ -281,10 +514,14 @@ export function useSharedHabits() {
         if (e.detail.habits) setHabits(e.detail.habits);
         if (typeof e.detail.xp === 'number') setXp(e.detail.xp);
         if (e.detail.dates) setCompletedDates(e.detail.dates);
+        if (e.detail.lastJournalReadDate !== undefined) {
+          setLastJournalReadDate(e.detail.lastJournalReadDate);
+        }
       } else {
         setHabits(loadStoredHabits());
         setXp(loadStoredXp());
         setCompletedDates(loadStoredDates());
+        setLastJournalReadDate(loadLastJournalReadDate());
       }
     };
 
@@ -292,11 +529,13 @@ export function useSharedHabits() {
       if (
         e.key === HABITS_STORAGE_KEY ||
         e.key === XP_STORAGE_KEY ||
-        e.key === DATES_STORAGE_KEY
+        e.key === DATES_STORAGE_KEY ||
+        e.key === JOURNAL_READ_DATE_STORAGE_KEY
       ) {
         setHabits(loadStoredHabits());
         setXp(loadStoredXp());
         setCompletedDates(loadStoredDates());
+        setLastJournalReadDate(loadLastJournalReadDate());
       }
     };
 
@@ -310,124 +549,61 @@ export function useSharedHabits() {
   }, []);
 
   /**
-   * Toggle completion directly (clicking the checkbox)
+   * Toggle completion directly (clicking the checkbox or Mark Done button)
    * Automatically adds +10 XP and marks today in the heatmap
    */
   const toggleHabit = useCallback((habitId: string) => {
-    const todayIdx = getTodayDotIndex();
     const todayStr = getTodayDateStr();
+    const current = loadStoredHabits();
+    const targetHabit = current.find((h) => h.id === habitId);
+    if (!targetHabit) return;
 
-    setHabits((current) => {
-      let xpDelta = 0;
-      const targetHabit = current.find((h) => h.id === habitId);
-      const willBeCompleted = targetHabit ? !targetHabit.isCompleted : true;
-      xpDelta = willBeCompleted ? 10 : -10;
+    const willBeCompleted = !targetHabit.isCompleted;
+    const nextCount = willBeCompleted ? targetHabit.targetCount : 0;
+    const { habits: nextHabits, xp: nextXp, dates: nextDates } =
+      applyHabitProgressTransition(
+        current,
+        loadStoredXp(),
+        loadStoredDates(),
+        habitId,
+        nextCount,
+        willBeCompleted,
+        todayStr
+      );
 
-      const nextHabits = current.map((h) => {
-        if (h.id !== habitId) return h;
-
-        const newCount = willBeCompleted ? h.targetCount : 0;
-        const newStreak = willBeCompleted
-          ? h.streakDays + (h.isCompleted ? 0 : 1)
-          : Math.max(0, h.streakDays - 1);
-
-        const newDots = computeWeeklyDots(willBeCompleted, newStreak);
-
-        return {
-          ...h,
-          isCompleted: willBeCompleted,
-          currentCount: newCount,
-          streakDays: newStreak,
-          dots: newDots,
-        };
-      });
-
-      // Update XP & completed dates
-      const currentXp = loadStoredXp();
-      const nextXp = Math.max(0, currentXp + xpDelta);
-
-      const currentDates = loadStoredDates();
-      const habitDates = currentDates[habitId] ? [...currentDates[habitId]] : [];
-      let nextHabitDates = habitDates;
-      if (willBeCompleted) {
-        if (!habitDates.includes(todayStr)) {
-          nextHabitDates = [...habitDates, todayStr];
-        }
-      } else {
-        nextHabitDates = habitDates.filter((d) => d !== todayStr);
-      }
-      const nextDates = { ...currentDates, [habitId]: nextHabitDates };
-
-      setXp(nextXp);
-      setCompletedDates(nextDates);
-      saveState(nextHabits, nextXp, nextDates);
-
-      return nextHabits;
-    });
+    setHabits(nextHabits);
+    setXp(nextXp);
+    setCompletedDates(nextDates);
+    saveState(nextHabits, nextXp, nextDates);
   }, []);
 
   /**
    * Increment count step by step (clicking progress bar or count)
    */
   const incrementHabit = useCallback((habitId: string) => {
-    const todayIdx = getTodayDotIndex();
     const todayStr = getTodayDateStr();
+    const current = loadStoredHabits();
+    const targetHabit = current.find((h) => h.id === habitId);
+    if (!targetHabit) return;
 
-    setHabits((current) => {
-      let xpDelta = 0;
-      const targetHabit = current.find((h) => h.id === habitId);
-      if (!targetHabit) return current;
+    const nextCount =
+      targetHabit.currentCount >= targetHabit.targetCount ? 0 : targetHabit.currentCount + 1;
+    const willBeCompleted = nextCount >= targetHabit.targetCount;
+    const { habits: nextHabits, xp: nextXp, dates: nextDates } =
+      applyHabitProgressTransition(
+        current,
+        loadStoredXp(),
+        loadStoredDates(),
+        habitId,
+        nextCount,
+        willBeCompleted,
+        todayStr
+      );
 
-      const nextCount = targetHabit.currentCount >= targetHabit.targetCount ? 0 : targetHabit.currentCount + 1;
-      const willBeCompleted = nextCount >= targetHabit.targetCount;
-
-      if (willBeCompleted && !targetHabit.isCompleted) {
-        xpDelta = 10;
-      } else if (!willBeCompleted && targetHabit.isCompleted) {
-        xpDelta = -10;
-      }
-
-      const nextHabits = current.map((h) => {
-        if (h.id !== habitId) return h;
-
-        const newStreak = willBeCompleted && !h.isCompleted
-          ? h.streakDays + 1
-          : !willBeCompleted && h.isCompleted
-            ? Math.max(0, h.streakDays - 1)
-            : h.streakDays;
-
-        const newDots = computeWeeklyDots(willBeCompleted, newStreak);
-
-        return {
-          ...h,
-          currentCount: nextCount,
-          isCompleted: willBeCompleted,
-          streakDays: newStreak,
-          dots: newDots,
-        };
-      });
-
-      const currentXp = loadStoredXp();
-      const nextXp = Math.max(0, currentXp + xpDelta);
-
-      const currentDates = loadStoredDates();
-      const habitDates = currentDates[habitId] ? [...currentDates[habitId]] : [];
-      let nextHabitDates = habitDates;
-      if (willBeCompleted) {
-        if (!habitDates.includes(todayStr)) {
-          nextHabitDates = [...habitDates, todayStr];
-        }
-      } else {
-        nextHabitDates = habitDates.filter((d) => d !== todayStr);
-      }
-      const nextDates = { ...currentDates, [habitId]: nextHabitDates };
-
-      setXp(nextXp);
-      setCompletedDates(nextDates);
-      saveState(nextHabits, nextXp, nextDates);
-
-      return nextHabits;
-    });
+    setHabits(nextHabits);
+    setXp(nextXp);
+    setCompletedDates(nextDates);
+    saveState(nextHabits, nextXp, nextDates);
   }, []);
 
   const isHabitCompletedOnDate = useCallback(
@@ -445,6 +621,62 @@ export function useSharedHabits() {
     saveState(loadStoredHabits(), nextXp, loadStoredDates());
   }, []);
 
+  const claimDailyJournalReadXp = useCallback((): boolean => {
+    const todayStr = getTodayDateStr();
+    const lastRead = loadLastJournalReadDate();
+    if (!canClaimDailyJournalXp(lastRead, todayStr)) {
+      return false;
+    }
+
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(JOURNAL_READ_DATE_STORAGE_KEY, todayStr);
+      } catch {}
+    }
+
+    const nextXp = loadStoredXp() + 5;
+    setLastJournalReadDate(todayStr);
+    setXp(nextXp);
+    saveState(loadStoredHabits(), nextXp, loadStoredDates());
+    return true;
+  }, []);
+
+  const hasReadJournalToday = lastJournalReadDate === getTodayDateStr();
+
+  const syncServerHabits = useCallback((serverHabits: HabitItem[]) => {
+    const current = loadStoredHabits();
+    const currentDates = loadStoredDates();
+    const merged = mergeHabitsWithServer(current, serverHabits, currentDates);
+    if (JSON.stringify(merged) !== JSON.stringify(current)) {
+      setHabits(merged);
+      saveState(merged, loadStoredXp(), currentDates);
+    }
+  }, []);
+
+  const addServerHabit = useCallback((habit: HabitItem) => {
+    const current = loadStoredHabits();
+    const currentDates = loadStoredDates();
+    const existing = current.find((h) => h.id === habit.id);
+    const mapped = serverHabitToSharedHabit(habit, existing, currentDates[habit.id]);
+    const nextHabits = existing
+      ? current.map((h) => (h.id === habit.id ? mapped : h))
+      : [mapped, ...current];
+    setHabits(nextHabits);
+    saveState(nextHabits, loadStoredXp(), currentDates);
+  }, []);
+
+  const removeHabit = useCallback((habitId: string) => {
+    const current = loadStoredHabits();
+    const nextHabits = current.filter((h) => h.id !== habitId);
+    const currentDates = loadStoredDates();
+    if (habitId in currentDates) {
+      delete currentDates[habitId];
+    }
+    setHabits(nextHabits);
+    setCompletedDates(currentDates);
+    saveState(nextHabits, loadStoredXp(), currentDates);
+  }, []);
+
   // Summary computed values
   const completedToday = habits.filter((h) => h.isCompleted).length;
   const totalHabits = habits.length;
@@ -457,6 +689,9 @@ export function useSharedHabits() {
     isLoaded,
     toggleHabit,
     incrementHabit,
+    syncServerHabits,
+    addServerHabit,
+    removeHabit,
     completedToday,
     totalHabits,
     completionRate,
@@ -465,5 +700,7 @@ export function useSharedHabits() {
     level,
     isHabitCompletedOnDate,
     addXp,
+    hasReadJournalToday,
+    claimDailyJournalReadXp,
   };
 }

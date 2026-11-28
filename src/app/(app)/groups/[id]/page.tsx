@@ -25,6 +25,7 @@ import { api } from '@/lib/api';
 import { useToast } from '@/components/ui/Toast';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { Avatar } from '@/components/ui/Avatar';
+import { ALL_DEMO_GROUPS } from '@/lib/demoGroups';
 
 export default function GroupDetailPage() {
   const params = useParams();
@@ -63,52 +64,17 @@ export default function GroupDetailPage() {
   });
 
   // Fallback demo group if navigating to a demo id
+  const demoMatch = ALL_DEMO_GROUPS.find((g) => g.id === groupId);
   const fallbackGroup = {
     id: groupId,
-    name:
-      groupId === 'demo-g1'
-        ? 'Habit Buddies'
-        : groupId === 'demo-g2'
-        ? 'Book Readers'
-        : groupId === 'demo-g3'
-        ? 'Fitness Fam'
-        : groupId === 'demo-g4'
-        ? 'Healthy Living'
-        : groupId === 'demo-g5'
-        ? 'Productivity Crew'
-        : groupId === 'demo-g6'
-        ? 'Mindful Minds'
-        : 'Community Group',
+    name: demoMatch?.name || 'Community Group',
     description:
-      groupId === 'demo-g1'
-        ? 'Support each other & grow. Daily check-ins, momentum sharing, and mutual accountability.'
-        : groupId === 'demo-g2'
-        ? 'Share books & thoughts. 20 minutes of reading every day to expand knowledge and focus.'
-        : groupId === 'demo-g3'
-        ? 'Stay fit, stay motivated. Group workouts, active streaks, and weekend challenges.'
-        : 'A space to share progress, encourage each other, and build positive long-term routines.',
-    category:
-      groupId === 'demo-g2'
-        ? 'LEARNING'
-        : groupId === 'demo-g3'
-        ? 'FITNESS'
-        : groupId === 'demo-g4'
-        ? 'HEALTH'
-        : groupId === 'demo-g5'
-        ? 'PRODUCTIVITY'
-        : groupId === 'demo-g6'
-        ? 'MINDFULNESS'
-        : 'OTHER',
-    type: groupId === 'demo-g5' ? 'PRIVATE' : 'PUBLIC',
-    memberCount:
-      groupId === 'demo-g1'
-        ? 12
-        : groupId === 'demo-g2'
-        ? 48
-        : groupId === 'demo-g3'
-        ? 32
-        : 25,
-    isMember: groupId === 'demo-g1' || groupId === 'demo-g2' || groupId === 'demo-g3',
+      demoMatch?.description ||
+      'A space to share progress, encourage each other, and build positive long-term routines.',
+    category: demoMatch?.category || 'OTHER',
+    type: demoMatch?.type || 'PUBLIC',
+    memberCount: demoMatch?.memberCount ?? 25,
+    isMember: demoMatch?.isMember ?? false,
     myRole: 'MEMBER',
     members: [
       {

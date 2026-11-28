@@ -33,7 +33,7 @@ import {
   HeatmapDay,
   HeatmapStatus,
 } from '@/components/habits';
-import { useSharedHabits, getTodayDateStr } from '@/lib/habitsStore';
+import { useSharedHabits, getTodayDateStr, syncHabitCompletionWithServer } from '@/lib/habitsStore';
 
 const DAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -137,6 +137,8 @@ export default function HabitDetailPage() {
     habits: sharedHabits,
     toggleHabit: toggleSharedHabit,
     isHabitCompletedOnDate,
+    addServerHabit,
+    removeHabit,
   } = useSharedHabits();
 
   const sharedHabit = sharedHabits.find((h) => h.id === habitId);
@@ -144,6 +146,17 @@ export default function HabitDetailPage() {
   const isCompletedToday = sharedHabit
     ? sharedHabit.isCompleted
     : isHabitCompletedOnDate(habitId, todayStr);
+
+  const handleToggleToday = async () => {
+    if (!habit) return;
+    const willBeCompleted = !isCompletedToday;
+    toggleSharedHabit(habit.id);
+    showSuccessToast(
+      willBeCompleted ? 'Habit completed! +10 XP' : 'Check-in reverted',
+      habit.name
+    );
+    await syncHabitCompletionWithServer(habit.id, willBeCompleted, queryClient);
+  };
 
   // Edit form state
   const [editForm, setEditForm] = useState({
@@ -184,6 +197,26 @@ export default function HabitDetailPage() {
         const res = await api.habits.get(habitId);
         return res.habit;
       } catch {
+        if (sharedHabit) {
+          return {
+            id: sharedHabit.id,
+            userId: 'local-user',
+            name: sharedHabit.name,
+            category: sharedHabit.category as HabitCategory,
+            frequencyType: sharedHabit.frequencyType as FrequencyType,
+            targetPerPeriod: sharedHabit.targetPerPeriod ?? null,
+            daysOfWeek: sharedHabit.daysOfWeek ?? [],
+            intervalDays: sharedHabit.intervalDays ?? null,
+            description: sharedHabit.description ?? null,
+            startDate: sharedHabit.startDate || getTodayDateStr(),
+            createdAt: sharedHabit.createdAt || getTodayDateStr(),
+            streak: sharedHabit.streak ?? {
+              current: sharedHabit.streakDays,
+              longest: sharedHabit.streakDays,
+              lastCountedDate: null,
+            },
+          } as HabitItem;
+        }
         return null;
       }
     },
@@ -246,6 +279,9 @@ export default function HabitDetailPage() {
       return api.habits.update(habitId, payload);
     },
     onSuccess: (data) => {
+      if (data?.habit && data.habit.id) {
+        addServerHabit(data.habit);
+      }
       showSuccessToast('Habit updated successfully', data.habit?.name);
       queryClient.invalidateQueries({ queryKey: ['habit-detail', habitId] });
       queryClient.invalidateQueries({ queryKey: ['habits'] });
@@ -259,12 +295,13 @@ export default function HabitDetailPage() {
   // Archive Habit Mutation
   const archiveMutation = useMutation({
     mutationFn: async () => {
-      if (habitId.startsWith('demo-')) {
+      if (habitId.startsWith('demo-') || habitId.startsWith('local-')) {
         return { success: true };
       }
       return api.habits.archive(habitId);
     },
     onSuccess: () => {
+      removeHabit(habitId);
       showSuccessToast('Habit archived', 'Removed from active dashboard');
       queryClient.invalidateQueries({ queryKey: ['habits'] });
       setIsArchiveModalOpen(false);
@@ -353,8 +390,21 @@ export default function HabitDetailPage() {
           <span>Back to Habits</span>
         </Link>
 
-        {/* Action Buttons: Edit & Archive */}
-        <div className="flex items-center gap-2.5">
+        {/* Action Buttons: Mark Completed, Edit & Archive */}
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <Button
+            variant={isCompletedToday ? 'secondary' : 'primary'}
+            size="sm"
+            onClick={handleToggleToday}
+            leftIcon={<CheckCircle2 className="w-3.5 h-3.5" />}
+            className={
+              isCompletedToday
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                : 'bg-navy-900 hover:bg-navy-800 text-white'
+            }
+          >
+            {isCompletedToday ? 'Completed Today' : 'Mark Completed'}
+          </Button>
           <Button
             variant="secondary"
             size="sm"
@@ -441,6 +491,8 @@ export default function HabitDetailPage() {
         habitName={habit.name}
         scheduledDaysOfWeek={habit.frequencyType === 'CUSTOM' ? habit.daysOfWeek : undefined}
         isLoading={isHeatmapLoading}
+        isCompletedToday={isCompletedToday}
+        onToggleToday={handleToggleToday}
       />
 
       {/* Edit Habit Modal */}

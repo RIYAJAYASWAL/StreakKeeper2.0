@@ -28,106 +28,23 @@ import {
 import { api, HabitCategory } from '@/lib/api';
 import { useToast } from '@/components/ui/Toast';
 import { Skeleton } from '@/components/ui/Skeleton';
-
-export interface GroupCardItem {
-  id: string;
-  name: string;
-  memberCount: number;
-  type: 'PUBLIC' | 'PRIVATE' | 'HABIT' | 'FRIENDS';
-  category?: string | null;
-  description: string;
-  isMember?: boolean;
-  myRole?: string | null;
-  iconBg: string;
-  iconColor: string;
-  iconType: 'buddies' | 'books' | 'fitness' | 'health' | 'productivity' | 'mindful' | 'default';
-}
-
-// Fallback demo groups matching the user's reference screenshot exactly
-const DEFAULT_YOUR_GROUPS: GroupCardItem[] = [
-  {
-    id: 'demo-g1',
-    name: 'Habit Buddies',
-    memberCount: 12,
-    type: 'PUBLIC',
-    category: 'OTHER',
-    description: 'Support each other & grow',
-    isMember: true,
-    myRole: 'MEMBER',
-    iconBg: 'bg-[#FFE8DE]',
-    iconColor: 'text-[#F97316]',
-    iconType: 'buddies',
-  },
-  {
-    id: 'demo-g2',
-    name: 'Book Readers',
-    memberCount: 48,
-    type: 'PUBLIC',
-    category: 'LEARNING',
-    description: 'Share books & thoughts',
-    isMember: true,
-    myRole: 'MEMBER',
-    iconBg: 'bg-[#E1F7EC]',
-    iconColor: 'text-[#10B981]',
-    iconType: 'books',
-  },
-  {
-    id: 'demo-g3',
-    name: 'Fitness Fam',
-    memberCount: 32,
-    type: 'PUBLIC',
-    category: 'FITNESS',
-    description: 'Stay fit, stay motivated',
-    isMember: true,
-    myRole: 'MEMBER',
-    iconBg: 'bg-[#0D7A5F]',
-    iconColor: 'text-white',
-    iconType: 'fitness',
-  },
-];
-
-const DEFAULT_DISCOVER_GROUPS: GroupCardItem[] = [
-  {
-    id: 'demo-g4',
-    name: 'Healthy Living',
-    memberCount: 26,
-    type: 'PUBLIC',
-    category: 'HEALTH',
-    description: 'Better habits, healthier you',
-    isMember: false,
-    iconBg: 'bg-[#FFEACC]',
-    iconColor: 'text-[#D97706]',
-    iconType: 'health',
-  },
-  {
-    id: 'demo-g5',
-    name: 'Productivity Crew',
-    memberCount: 41,
-    type: 'PRIVATE',
-    category: 'PRODUCTIVITY',
-    description: 'Build your dream life',
-    isMember: false,
-    iconBg: 'bg-[#E0E7FF]',
-    iconColor: 'text-[#4F46E5]',
-    iconType: 'productivity',
-  },
-  {
-    id: 'demo-g6',
-    name: 'Mindful Minds',
-    memberCount: 37,
-    type: 'PUBLIC',
-    category: 'MINDFULNESS',
-    description: 'Less stress, more peace',
-    isMember: false,
-    iconBg: 'bg-[#EDE9FE]',
-    iconColor: 'text-[#7C3AED]',
-    iconType: 'mindful',
-  },
-];
+import {
+  type GroupCardItem,
+  DEFAULT_YOUR_GROUPS,
+  DEFAULT_DISCOVER_GROUPS,
+} from '@/lib/demoGroups';
 
 const DEFAULT_SIMILAR_PEOPLE = [
   {
     id: 'sim-1',
+    name: 'Nadia Sharma',
+    level: 7,
+    currentStreak: 31,
+    sharedCategories: ['MINDFULNESS', 'LEARNING', 'HEALTH'],
+    matchScore: 0.94,
+  },
+  {
+    id: 'sim-2',
     name: 'Aarav Patel',
     level: 5,
     currentStreak: 21,
@@ -135,7 +52,15 @@ const DEFAULT_SIMILAR_PEOPLE = [
     matchScore: 0.88,
   },
   {
-    id: 'sim-2',
+    id: 'sim-3',
+    name: 'Sofia Lindqvist',
+    level: 6,
+    currentStreak: 19,
+    sharedCategories: ['MINDFULNESS', 'PRODUCTIVITY'],
+    matchScore: 0.82,
+  },
+  {
+    id: 'sim-4',
     name: 'Elena Rostova',
     level: 4,
     currentStreak: 14,
@@ -143,13 +68,38 @@ const DEFAULT_SIMILAR_PEOPLE = [
     matchScore: 0.75,
   },
   {
-    id: 'sim-3',
+    id: 'sim-5',
     name: 'Devon Miles',
     level: 6,
     currentStreak: 28,
     sharedCategories: ['HEALTH', 'FITNESS'],
-    matchScore: 0.7,
+    matchScore: 0.69,
   },
+  {
+    id: 'sim-6',
+    name: 'Kenji Takahashi',
+    level: 4,
+    currentStreak: 12,
+    sharedCategories: ['PRODUCTIVITY', 'LEARNING'],
+    matchScore: 0.62,
+  },
+  {
+    id: 'sim-7',
+    name: 'Camille Laurent',
+    level: 3,
+    currentStreak: 9,
+    sharedCategories: ['MINDFULNESS', 'HEALTH'],
+    matchScore: 0.55,
+  },
+  {
+    id: 'sim-8',
+    name: 'Mateo Alvarez',
+    level: 5,
+    currentStreak: 16,
+    sharedCategories: ['FITNESS', 'QUIT_BAD_HABIT'],
+    matchScore: 0.48,
+  },
+
 ];
 
 export default function GroupsPage() {
@@ -160,6 +110,9 @@ export default function GroupsPage() {
   const [activeTab, setActiveTab] = useState<'my' | 'discover'>('my');
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
+  const [sentFriendIds, setSentFriendIds] = useState<string[]>([]);
+  const [joinedDemoIds, setJoinedDemoIds] = useState<string[]>([]);
+  const [leftDemoIds, setLeftDemoIds] = useState<string[]>([]);
 
   // Create group form state
   const [newName, setNewName] = useState('');
@@ -271,41 +224,89 @@ export default function GroupsPage() {
     };
   };
 
-  // Merge real groups with fallback screenshot defaults
+  // Merge real groups with demo groups so newly created/joined groups appear alongside community defaults
   const myGroups: GroupCardItem[] = useMemo(() => {
-    if (myGroupsData && myGroupsData.length > 0) {
-      return myGroupsData.map((g: any, i: number) => ({
-        ...mapGroupStyle(g, i),
-        isMember: true,
-      }));
-    }
-    return DEFAULT_YOUR_GROUPS;
-  }, [myGroupsData]);
+    const serverMy = Array.isArray(myGroupsData)
+      ? myGroupsData.map((g: any, i: number) => ({
+          ...mapGroupStyle(g, i),
+          isMember: true,
+        }))
+      : [];
+
+    const seenNames = new Set(serverMy.map((g) => g.name.toLowerCase()));
+    const activeDefaultMy = DEFAULT_YOUR_GROUPS.filter(
+      (g) => !leftDemoIds.includes(g.id) && !seenNames.has(g.name.toLowerCase())
+    );
+    const joinedDemoDiscover = DEFAULT_DISCOVER_GROUPS.filter(
+      (g) => joinedDemoIds.includes(g.id) && !seenNames.has(g.name.toLowerCase())
+    ).map((g) => ({
+      ...g,
+      memberCount: g.memberCount + 1,
+      isMember: true,
+      myRole: 'MEMBER',
+    }));
+
+    return [...serverMy, ...joinedDemoDiscover, ...activeDefaultMy];
+  }, [myGroupsData, joinedDemoIds, leftDemoIds]);
 
   const discoverGroups: GroupCardItem[] = useMemo(() => {
-    if (discoverData && discoverData.length > 0) {
-      return discoverData.map((g: any, i: number) => ({
-        ...mapGroupStyle(g, i),
-        isMember: false,
-      }));
-    }
-    return DEFAULT_DISCOVER_GROUPS;
-  }, [discoverData]);
+    const serverDiscover = Array.isArray(discoverData)
+      ? discoverData.map((g: any, i: number) => ({
+          ...mapGroupStyle(g, i),
+          isMember: false,
+        }))
+      : [];
+
+    const myNames = new Set(myGroups.map((g) => g.name.toLowerCase()));
+    const serverDiscoverNames = new Set(serverDiscover.map((g) => g.name.toLowerCase()));
+
+    const fallbackDiscover = [
+      ...DEFAULT_DISCOVER_GROUPS.filter(
+        (g) =>
+          !joinedDemoIds.includes(g.id) &&
+          !myNames.has(g.name.toLowerCase()) &&
+          !serverDiscoverNames.has(g.name.toLowerCase())
+      ),
+      ...DEFAULT_YOUR_GROUPS.filter(
+        (g) =>
+          leftDemoIds.includes(g.id) &&
+          !myNames.has(g.name.toLowerCase()) &&
+          !serverDiscoverNames.has(g.name.toLowerCase())
+      ).map((g) => ({ ...g, isMember: false, myRole: null })),
+    ];
+
+    return [...serverDiscover, ...fallbackDiscover];
+  }, [discoverData, myGroups, joinedDemoIds, leftDemoIds]);
 
   const similarPeople = useMemo(() => {
-    if (similarPeopleData && similarPeopleData.length > 0) {
-      return similarPeopleData;
-    }
-    return DEFAULT_SIMILAR_PEOPLE;
+    const serverList = Array.isArray(similarPeopleData) ? similarPeopleData : [];
+    const seenNames = new Set(
+      serverList.map((p: any) => String(p.name || '').toLowerCase())
+    );
+    const supplementary = DEFAULT_SIMILAR_PEOPLE.filter(
+      (p) => !seenNames.has(p.name.toLowerCase())
+    );
+    const merged = [...serverList, ...supplementary];
+    return merged.sort((a: any, b: any) => (b.matchScore ?? 0) - (a.matchScore ?? 0));
   }, [similarPeopleData]);
 
   // Mutations
   const joinMutation = useMutation({
-    mutationFn: (groupId: string) => api.groups.join(groupId),
+    mutationFn: async (groupId: string) => {
+      if (groupId.startsWith('demo-')) {
+        return { simulated: true };
+      }
+      return api.groups.join(groupId);
+    },
     onSuccess: (_, groupId) => {
+      if (groupId.startsWith('demo-')) {
+        setJoinedDemoIds((prev) => (prev.includes(groupId) ? prev : [...prev, groupId]));
+        setLeftDemoIds((prev) => prev.filter((id) => id !== groupId));
+      } else {
+        queryClient.invalidateQueries({ queryKey: ['my-groups'] });
+        queryClient.invalidateQueries({ queryKey: ['discover-groups'] });
+      }
       showSuccessToast('You joined the group! Start building momentum together.', 'Group Joined');
-      queryClient.invalidateQueries({ queryKey: ['my-groups'] });
-      queryClient.invalidateQueries({ queryKey: ['discover-groups'] });
     },
     onError: (err: any) => {
       showErrorToast(err?.message || 'Could not join group', 'Error');
@@ -313,11 +314,21 @@ export default function GroupsPage() {
   });
 
   const leaveMutation = useMutation({
-    mutationFn: (groupId: string) => api.groups.leave(groupId),
-    onSuccess: () => {
+    mutationFn: async (groupId: string) => {
+      if (groupId.startsWith('demo-')) {
+        return { simulated: true };
+      }
+      return api.groups.leave(groupId);
+    },
+    onSuccess: (_, groupId) => {
+      if (groupId.startsWith('demo-')) {
+        setLeftDemoIds((prev) => (prev.includes(groupId) ? prev : [...prev, groupId]));
+        setJoinedDemoIds((prev) => prev.filter((id) => id !== groupId));
+      } else {
+        queryClient.invalidateQueries({ queryKey: ['my-groups'] });
+        queryClient.invalidateQueries({ queryKey: ['discover-groups'] });
+      }
       showSuccessToast('You have left the group.', 'Left Group');
-      queryClient.invalidateQueries({ queryKey: ['my-groups'] });
-      queryClient.invalidateQueries({ queryKey: ['discover-groups'] });
       setMenuOpenId(null);
     },
     onError: (err: any) => {
@@ -345,10 +356,18 @@ export default function GroupsPage() {
   });
 
   const addFriendMutation = useMutation({
-    mutationFn: (targetUserId: string) => api.social.sendFriendRequest(targetUserId),
-    onSuccess: () => {
+    mutationFn: async (targetUserId: string) => {
+      if (targetUserId.startsWith('sim-')) {
+        return { simulated: true };
+      }
+      return api.social.sendFriendRequest(targetUserId);
+    },
+    onSuccess: (_, targetUserId) => {
+      setSentFriendIds((prev) => (prev.includes(targetUserId) ? prev : [...prev, targetUserId]));
       showSuccessToast('Friend request sent!', 'Connected');
-      queryClient.invalidateQueries({ queryKey: ['similar-people'] });
+      if (!targetUserId.startsWith('sim-')) {
+        queryClient.invalidateQueries({ queryKey: ['similar-people'] });
+      }
     },
     onError: (err: any) => {
       showErrorToast(err?.message || 'Friend request already sent', 'Notice');
@@ -666,7 +685,14 @@ export default function GroupsPage() {
                     </div>
                   ))
                   : similarPeople.map((person: any) => {
-                    const matchPct = Math.round((person.matchScore || 0.8) * 100);
+                    const matchPct = Math.round((person.matchScore ?? 0.8) * 100);
+                    const matchBadgeClass =
+                      matchPct >= 80
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : matchPct >= 60
+                          ? 'bg-blue-100 text-blue-800'
+                          : 'bg-amber-100 text-amber-800';
+                    const isRequestSent = sentFriendIds.includes(person.id);
 
                     return (
                       <div
@@ -696,7 +722,7 @@ export default function GroupsPage() {
                           </div>
 
                           {/* Match Score Badge */}
-                          <div className="shrink-0 text-[11px] font-black px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                          <div className={`shrink-0 text-[11px] font-black px-2.5 py-0.5 rounded-full ${matchBadgeClass}`}>
                             {matchPct}% match
                           </div>
                         </div>
@@ -720,11 +746,17 @@ export default function GroupsPage() {
                           <button
                             type="button"
                             onClick={() => addFriendMutation.mutate(person.id)}
-                            disabled={addFriendMutation.isPending && addFriendMutation.variables === person.id}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#0B1635] hover:bg-[#1B2A5E] text-white text-xs font-bold shadow-xs active:scale-95 transition-all"
+                            disabled={
+                              isRequestSent ||
+                              (addFriendMutation.isPending && addFriendMutation.variables === person.id)
+                            }
+                            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold shadow-xs transition-all ${isRequestSent
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default'
+                                : 'bg-[#0B1635] hover:bg-[#1B2A5E] text-white active:scale-95 cursor-pointer'
+                              }`}
                           >
                             <UserPlus className="w-3.5 h-3.5" />
-                            <span>Add friend</span>
+                            <span>{isRequestSent ? 'Request sent' : 'Add friend'}</span>
                           </button>
                         </div>
                       </div>

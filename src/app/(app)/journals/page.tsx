@@ -25,124 +25,14 @@ import {
 } from 'lucide-react';
 import { useToast } from '@/components/ui/Toast';
 import { Skeleton } from '@/components/ui/Skeleton';
+import {
+  DEMO_JOURNALS,
+  JOURNAL_CATEGORY_META as categoryMeta,
+  type JournalItem,
+} from '@/lib/demoJournals';
+import { useSharedHabits } from '@/lib/habitsStore';
 
-export interface JournalItem {
-  id: string;
-  title: string;
-  body: string;
-  category: 'FITNESS' | 'MINDFULNESS' | 'PRODUCTIVITY' | 'LEARNING' | 'HEALTH' | 'OTHER';
-  visibility: 'PUBLIC' | 'PRIVATE';
-  createdAt: string;
-  authorId?: string;
-  author?: {
-    id: string;
-    name: string;
-  };
-  habitId?: string | null;
-  habit?: {
-    id: string;
-    name: string;
-    category: string;
-  } | null;
-  likesCount?: number;
-  commentsCount?: number;
-  imageUrl?: string;
-}
-
-// Category styling & hashtags helper
-const categoryMeta: Record<
-  string,
-  {
-    gradient: string;
-    tags: string[];
-    accent: string;
-    bgAccent: string;
-    icon: string;
-  }
-> = {
-  FITNESS: {
-    gradient: 'from-amber-400 via-orange-500 to-rose-500',
-    tags: ['#Fitness', '#Wellness', '#Discipline'],
-    accent: 'text-amber-700',
-    bgAccent: 'bg-amber-50 border-amber-200/60',
-    icon: '⚡',
-  },
-  MINDFULNESS: {
-    gradient: 'from-indigo-400 via-purple-500 to-pink-500',
-    tags: ['#Mindfulness', '#Peace', '#Stillness'],
-    accent: 'text-purple-700',
-    bgAccent: 'bg-purple-50 border-purple-200/60',
-    icon: '✨',
-  },
-  PRODUCTIVITY: {
-    gradient: 'from-cyan-400 via-blue-500 to-indigo-600',
-    tags: ['#Productivity', '#SelfCare', '#Focus'],
-    accent: 'text-sky-700',
-    bgAccent: 'bg-sky-50 border-sky-200/60',
-    icon: '🚀',
-  },
-  LEARNING: {
-    gradient: 'from-emerald-400 via-teal-500 to-cyan-600',
-    tags: ['#Learning', '#Reading', '#Growth'],
-    accent: 'text-emerald-700',
-    bgAccent: 'bg-emerald-50 border-emerald-200/60',
-    icon: '📚',
-  },
-  HEALTH: {
-    gradient: 'from-rose-400 via-pink-500 to-amber-500',
-    tags: ['#Health', '#Nutrition', '#Vitality'],
-    accent: 'text-rose-700',
-    bgAccent: 'bg-rose-50 border-rose-200/60',
-    icon: '🌱',
-  },
-  OTHER: {
-    gradient: 'from-slate-400 via-slate-600 to-navy-900',
-    tags: ['#Reflections', '#Habits', '#Consistency'],
-    accent: 'text-slate-700',
-    bgAccent: 'bg-slate-50 border-slate-200/60',
-    icon: '📓',
-  },
-};
-
-// Seed inspiration items matching reference screenshot
-const inspirationFeed: JournalItem[] = [
-  {
-    id: 'demo-1',
-    title: 'Finding Balance in My Routine',
-    body: 'Over the past two weeks, balancing intense work hours with daily evening mindfulness has transformed my resting heart rate and sleep clarity.',
-    category: 'MINDFULNESS',
-    visibility: 'PUBLIC',
-    createdAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
-    author: { id: 'u-aarav', name: 'Aarav' },
-    likesCount: 24,
-    commentsCount: 6,
-    imageUrl: '/images/finding-balance.png',
-  },
-  {
-    id: 'demo-2',
-    title: 'Small Changes, Big Results',
-    body: 'Waking up just 20 minutes earlier to organize my top three needle-moving tasks before opening emails reduced daily fatigue by half.',
-    category: 'PRODUCTIVITY',
-    visibility: 'PUBLIC',
-    createdAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
-    author: { id: 'u-aarav', name: 'Aarav' },
-    likesCount: 18,
-    commentsCount: 4,
-    imageUrl: '/images/small-changes.png',
-  },
-  {
-    id: 'demo-3',
-    title: 'My 30-Day Fitness Journey',
-    body: 'Completed 30 consecutive days of outdoor intervals. The habit tracking streaks kept me accountable on chilly rainy mornings!',
-    category: 'FITNESS',
-    visibility: 'PUBLIC',
-    createdAt: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString(),
-    author: { id: 'u-neha', name: 'Neha' },
-    likesCount: 32,
-    commentsCount: 6,
-    imageUrl: '/images/fitness-journey.png',
-  },
-];
+export type { JournalItem };
 
 function formatTimeAgo(dateStr: string): string {
   try {
@@ -164,6 +54,7 @@ export default function JournalsPage() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { error: showErrorToast, success: showSuccessToast } = useToast();
+  const { hasReadJournalToday } = useSharedHabits();
 
   // Navigation & state
   const [activeTab, setActiveTab] = useState<'all' | 'my'>('all');
@@ -202,7 +93,8 @@ export default function JournalsPage() {
     queryFn: async () => {
       const res = await fetch('/api/journals/read-status');
       if (!res.ok) return { readToday: false, required: false };
-      return res.json();
+      const json = await res.json();
+      return json?.data ?? json;
     },
   });
 
@@ -212,7 +104,9 @@ export default function JournalsPage() {
     queryFn: async () => {
       const res = await fetch('/api/journals/mine');
       if (!res.ok) return [];
-      return res.json();
+      const json = await res.json();
+      const payload = json?.data ?? json;
+      return Array.isArray(payload) ? payload : [];
     },
   });
 
@@ -225,7 +119,12 @@ export default function JournalsPage() {
     queryFn: async () => {
       const res = await fetch('/api/journals/feed?limit=10');
       if (!res.ok) return { items: [], nextCursor: null };
-      return res.json();
+      const json = await res.json();
+      const payload = json?.data ?? json;
+      return {
+        items: Array.isArray(payload?.items) ? payload.items : [],
+        nextCursor: payload?.nextCursor ?? null,
+      };
     },
   });
 
@@ -244,10 +143,11 @@ export default function JournalsPage() {
     try {
       const res = await fetch(`/api/journals/feed?limit=10&cursor=${feedCursor}`);
       if (res.ok) {
-        const data = await res.json();
-        setFeedItems((prev) => [...prev, ...data.items]);
-        setFeedCursor(data.nextCursor);
-        setHasMoreFeed(!!data.nextCursor);
+        const json = await res.json();
+        const data = json?.data ?? json;
+        setFeedItems((prev) => [...prev, ...(data?.items || [])]);
+        setFeedCursor(data?.nextCursor ?? null);
+        setHasMoreFeed(!!data?.nextCursor);
       }
     } catch {
       showErrorToast('Failed to load more journals');
@@ -298,12 +198,10 @@ export default function JournalsPage() {
     if (activeTab === 'my') {
       sourceList = myJournalsData || [];
     } else {
-      // If community feed is empty, supplement with aesthetic inspiration items
-      if (feedItems.length === 0 && !isFeedLoading) {
-        sourceList = inspirationFeed;
-      } else {
-        sourceList = feedItems;
-      }
+      // Merge backend community feed with expanded inspiration journals (deduplicated by title)
+      const seenTitles = new Set(feedItems.map((j) => j.title.toLowerCase()));
+      const extraDemo = DEMO_JOURNALS.filter((j) => !seenTitles.has(j.title.toLowerCase()));
+      sourceList = [...feedItems, ...extraDemo];
     }
 
     // Apply visibility filter
@@ -331,7 +229,7 @@ export default function JournalsPage() {
     });
 
     return sorted;
-  }, [activeTab, myJournalsData, feedItems, isFeedLoading, visibilityFilter, searchQuery, sortBy]);
+  }, [activeTab, myJournalsData, feedItems, visibilityFilter, searchQuery, sortBy]);
 
   // Handle habit selection auto-fill category
   const handleHabitChange = (hId: string) => {
@@ -362,51 +260,54 @@ export default function JournalsPage() {
           </button>
         </div>
 
-        {/* Daily Read Rule Banner (Shown when required or as streak protection motivator) */}
-        {readStatusData?.required && (
-          <div
-            className={`p-3.5 sm:p-4 rounded-[18px] border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs ${readStatusData.readToday
+        {/* Daily Journal Reading Reward Banner (+5 XP once per 24h day) */}
+        {(() => {
+          const readCompletedToday = Boolean(readStatusData?.readToday || hasReadJournalToday);
+          return (
+            <div
+              className={`p-3.5 sm:p-4 rounded-[18px] border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs ${readCompletedToday
                 ? 'bg-emerald-50/90 border-emerald-200/80 text-emerald-950'
                 : 'bg-amber-50/90 border-amber-200/80 text-amber-950'
-              }`}
-          >
-            <div className="flex items-center gap-3">
-              <div
-                className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${readStatusData.readToday ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
-                  }`}
-              >
-                {readStatusData.readToday ? (
-                  <CheckCircle2 className="w-4.5 h-4.5 stroke-[2.5]" />
-                ) : (
-                  <BookOpen className="w-4.5 h-4.5" />
-                )}
+                }`}
+            >
+              <div className="flex items-center gap-3">
+                <div
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${readCompletedToday ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'
+                    }`}
+                >
+                  {readCompletedToday ? (
+                    <CheckCircle2 className="w-4.5 h-4.5 stroke-[2.5]" />
+                  ) : (
+                    <BookOpen className="w-4.5 h-4.5" />
+                  )}
+                </div>
+                <div>
+                  <p className="text-xs sm:text-sm font-extrabold tracking-tight">
+                    {readCompletedToday
+                      ? 'Daily journal reading reward claimed!'
+                      : 'Read 1 journal today to earn +5 XP'}
+                  </p>
+                  <p className="text-[11px] font-medium opacity-80 mt-0.5">
+                    {readCompletedToday
+                      ? '+5 XP earned for today (1 journal read reward per 24 hours).'
+                      : 'Open and read any journal below to earn +5 XP once per day.'}
+                  </p>
+                </div>
               </div>
-              <div>
-                <p className="text-xs sm:text-sm font-extrabold tracking-tight">
-                  {readStatusData.readToday
-                    ? 'Daily journal reading goal accomplished!'
-                    : 'Read 1 journal today to keep your streak counting'}
-                </p>
-                <p className="text-[11px] font-medium opacity-80 mt-0.5">
-                  {readStatusData.readToday
-                    ? 'Your streak is protected for today. +5 XP earned.'
-                    : 'Open and read any community entry below to complete this rule.'}
-                </p>
-              </div>
-            </div>
 
-            <div className="shrink-0 self-start sm:self-auto flex items-center gap-2">
-              <span
-                className={`text-xs font-black px-3 py-1 rounded-full ${readStatusData.readToday
+              <div className="shrink-0 self-start sm:self-auto flex items-center gap-2">
+                <span
+                  className={`text-xs font-black px-3 py-1 rounded-full ${readCompletedToday
                     ? 'bg-emerald-200/70 text-emerald-900'
                     : 'bg-amber-200/70 text-amber-900'
-                  }`}
-              >
-                {readStatusData.readToday ? '1/1 Done ✨' : '0/1 Read'}
-              </span>
+                    }`}
+                >
+                  {readCompletedToday ? '1/1 Read · +5 XP' : '0/1 Read · +5 XP'}
+                </span>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Tabs: "All Journals" & "My Journals" */}
         <div className="flex items-center gap-2.5">
@@ -414,8 +315,8 @@ export default function JournalsPage() {
             type="button"
             onClick={() => setActiveTab('all')}
             className={`px-6 py-2 rounded-full text-xs sm:text-sm font-bold transition-all shadow-xs ${activeTab === 'all'
-                ? 'bg-[#0B1635] text-white'
-                : 'bg-white/80 hover:bg-white text-slate-600 hover:text-navy-950 border border-slate-200/80'
+              ? 'bg-[#0B1635] text-white'
+              : 'bg-white/80 hover:bg-white text-slate-600 hover:text-navy-950 border border-slate-200/80'
               }`}
           >
             All Journals
@@ -425,8 +326,8 @@ export default function JournalsPage() {
             type="button"
             onClick={() => setActiveTab('my')}
             className={`px-6 py-2 rounded-full text-xs sm:text-sm font-bold transition-all shadow-xs ${activeTab === 'my'
-                ? 'bg-[#0B1635] text-white'
-                : 'bg-white/80 hover:bg-white text-slate-600 hover:text-navy-950 border border-slate-200/80'
+              ? 'bg-[#0B1635] text-white'
+              : 'bg-white/80 hover:bg-white text-slate-600 hover:text-navy-950 border border-slate-200/80'
               }`}
           >
             My Journals
@@ -468,8 +369,8 @@ export default function JournalsPage() {
               type="button"
               onClick={() => setVisibilityFilter('ALL')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition-all ${visibilityFilter === 'ALL'
-                  ? 'bg-slate-200 text-navy-950 shadow-2xs'
-                  : 'bg-white/80 text-slate-600 hover:text-navy-950 border border-slate-200/80'
+                ? 'bg-slate-200 text-navy-950 shadow-2xs'
+                : 'bg-white/80 text-slate-600 hover:text-navy-950 border border-slate-200/80'
                 }`}
             >
               <Plus className="w-3.5 h-3.5 text-slate-500" />
@@ -480,8 +381,8 @@ export default function JournalsPage() {
               type="button"
               onClick={() => setVisibilityFilter(visibilityFilter === 'PUBLIC' ? 'ALL' : 'PUBLIC')}
               className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all ${visibilityFilter === 'PUBLIC'
-                  ? 'bg-[#0B1635] text-white shadow-2xs'
-                  : 'bg-white/80 text-slate-700 hover:text-navy-950 border border-slate-200/80'
+                ? 'bg-[#0B1635] text-white shadow-2xs'
+                : 'bg-white/80 text-slate-700 hover:text-navy-950 border border-slate-200/80'
                 }`}
             >
               <Globe className="w-3 h-3 text-emerald-500" />
@@ -492,8 +393,8 @@ export default function JournalsPage() {
               type="button"
               onClick={() => setVisibilityFilter(visibilityFilter === 'PRIVATE' ? 'ALL' : 'PRIVATE')}
               className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all ${visibilityFilter === 'PRIVATE'
-                  ? 'bg-[#0B1635] text-white shadow-2xs'
-                  : 'bg-white/80 text-slate-700 hover:text-navy-950 border border-slate-200/80'
+                ? 'bg-[#0B1635] text-white shadow-2xs'
+                : 'bg-white/80 text-slate-700 hover:text-navy-950 border border-slate-200/80'
                 }`}
             >
               <Lock className="w-3 h-3 text-amber-500" />
@@ -597,8 +498,8 @@ export default function JournalsPage() {
                               (journal.title.includes('Fitness Journey')
                                 ? '/images/fitness-journey.png'
                                 : journal.title.includes('Small Changes')
-                                ? '/images/small-changes.png'
-                                : '/images/finding-balance.png')
+                                  ? '/images/small-changes.png'
+                                  : '/images/finding-balance.png')
                             }
                             alt={journal.title}
                             className="w-full h-full object-contain"
@@ -849,8 +750,8 @@ export default function JournalsPage() {
                     type="button"
                     onClick={() => setNewVisibility('PUBLIC')}
                     className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl border text-xs font-bold transition-all ${newVisibility === 'PUBLIC'
-                        ? 'bg-[#0B1635] text-white border-[#0B1635] shadow-xs'
-                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                      ? 'bg-[#0B1635] text-white border-[#0B1635] shadow-xs'
+                      : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
                       }`}
                   >
                     <Globe className="w-3.5 h-3.5 text-emerald-400" />
@@ -861,8 +762,8 @@ export default function JournalsPage() {
                     type="button"
                     onClick={() => setNewVisibility('PRIVATE')}
                     className={`flex items-center justify-center gap-2 py-2 px-3 rounded-xl border text-xs font-bold transition-all ${newVisibility === 'PRIVATE'
-                        ? 'bg-[#0B1635] text-white border-[#0B1635] shadow-xs'
-                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                      ? 'bg-[#0B1635] text-white border-[#0B1635] shadow-xs'
+                      : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
                       }`}
                   >
                     <Lock className="w-3.5 h-3.5 text-amber-400" />
