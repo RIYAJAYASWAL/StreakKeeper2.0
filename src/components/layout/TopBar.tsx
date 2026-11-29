@@ -21,7 +21,7 @@ export function TopBar({ onMenuToggle, user }: TopBarProps) {
   const currentUser = user ?? {
     name: 'Riya',
     image: '/images/avatar-riya.jpg',
-    freezesRemaining: 2,
+    freezesRemaining: 3,
   };
 
   const displayName = currentUser.name ? currentUser.name.split(' ')[0] : 'Riya';

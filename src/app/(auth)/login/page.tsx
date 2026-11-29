@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { signIn } from 'next-auth/react';
 import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import { useToast } from '@/components/ui/Toast';
+import { clearActiveStoreUser } from '@/lib/habitsStore';
 
 const loginSchema = z.object({
   email: z.string().min(1, 'Email is required').email('Please enter a valid email address'),
@@ -41,6 +42,7 @@ export default function LoginPage() {
 
     setIsLoading(true);
     try {
+      clearActiveStoreUser();
       const res = await signIn('credentials', {
         email: email.trim().toLowerCase(),
         password,

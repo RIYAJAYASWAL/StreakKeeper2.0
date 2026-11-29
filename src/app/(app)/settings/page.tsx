@@ -27,11 +27,18 @@ import {
 import { api, UserProfile, HabitItem } from '@/lib/api';
 import { getAllTimezoneOptions, TimezoneOption } from '@/lib/timezones';
 import { Avatar } from '@/components/ui/Avatar';
+import {
+  clearActiveStoreUser,
+  computeEffectiveFreezesRemaining,
+  levelFromXp,
+  useSharedHabits,
+} from '@/lib/habitsStore';
 
 type SettingsTab = 'account' | 'notifications' | 'privacy' | 'appearance' | 'help';
 
 export default function SettingsPage() {
   const queryClient = useQueryClient();
+  const { localFreezesUsed, xp: sharedXp, isLoaded: isSharedLoaded } = useSharedHabits();
 
   // Active section tab
   const [activeTab, setActiveTab] = useState<SettingsTab>('account');
@@ -186,21 +193,41 @@ export default function SettingsPage() {
     updateMutation.mutate({ name: name.trim(), timezone });
   };
 
-  // Streak calculations: from habits or fallback to mockup (21, 12, 2)
+  // Streak calculations strictly from user habits (start at 0 for brand-new accounts)
   const habits = habitsData?.habits || [];
   const currentStreak =
     habits.length > 0
-      ? Math.max(...habits.map((h) => h.streak?.current ?? 0), 0) || 21
-      : 21;
+      ? Math.max(...habits.map((h) => h.streak?.current ?? 0), 0)
+      : 0;
   const longestStreak =
     habits.length > 0
-      ? Math.max(...habits.map((h) => h.streak?.longest ?? 0), 0) || 12
-      : 12;
-  const frozenLeft = userProfile?.freezesRemaining ?? 2;
+      ? Math.max(...habits.map((h) => h.streak?.longest ?? 0), 0)
+      : 0;
+  const frozenLeft = computeEffectiveFreezesRemaining(
+    userProfile?.freezesRemaining,
+    localFreezesUsed
+  );
 
-  const currentLevel = userProfile?.level || 4;
-  const userName = userProfile?.name || 'Riya Jayaswal';
-  const userEmail = userProfile?.email || 'riya@example.com';
+  const effectiveXp = userProfile
+    ? isSharedLoaded
+      ? sharedXp
+      : (userProfile.xp ?? 0)
+    : isSharedLoaded
+      ? sharedXp
+      : 0;
+  const currentLevel = userProfile
+    ? Math.max(userProfile.level ?? 1, levelFromXp(effectiveXp))
+    : 1;
+  const levelTitles: Record<number, string> = {
+    1: 'Habit Starter',
+    2: 'Streak Builder',
+    3: 'Habit Explorer',
+    4: 'Habit Champion',
+    5: 'Streak Master',
+  };
+  const levelTitle = levelTitles[currentLevel] || `Level ${currentLevel} Achiever`;
+  const userName = userProfile?.name || 'StreakKeeper User';
+  const userEmail = userProfile?.email || 'user@example.com';
   const userHandle = `@${userName.toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
 
   return (
@@ -250,7 +277,7 @@ export default function SettingsPage() {
             </p>
             <div className="flex items-center gap-1.5 pt-0.5 text-xs sm:text-sm font-bold text-indigo-700">
               <Crown className="w-4 h-4 text-indigo-600 fill-indigo-600/30 shrink-0" />
-              <span>Level {currentLevel} · Habit Champion</span>
+              <span>Level {currentLevel} · {levelTitle}</span>
             </div>
           </div>
         </div>
@@ -369,6 +396,7 @@ export default function SettingsPage() {
               <button
                 type="button"
                 onClick={() => {
+                  clearActiveStoreUser();
                   window.location.href = '/api/auth/signout';
                 }}
                 className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-rose-600 hover:text-rose-700 hover:bg-rose-50/60 transition-all cursor-pointer"

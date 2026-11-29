@@ -31,6 +31,7 @@ import {
   type JournalItem,
 } from '@/lib/demoJournals';
 import { useSharedHabits } from '@/lib/habitsStore';
+import { enqueueOfflineAction, isNavigatorOffline, isNetworkError } from '@/lib/offlineSync';
 
 export type { JournalItem };
 
@@ -165,26 +166,47 @@ export default function JournalsPage() {
       visibility: 'PUBLIC' | 'PRIVATE';
       category: string;
     }) => {
-      const res = await fetch('/api/journals', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.message || 'Failed to create journal');
+      if (isNavigatorOffline()) {
+        enqueueOfflineAction({ type: 'CREATE_JOURNAL', payload });
+        return { offline: true };
       }
-      return res.json();
+      try {
+        const res = await fetch('/api/journals', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          if (res.status === 503 || res.status === 502 || res.status === 504) {
+            enqueueOfflineAction({ type: 'CREATE_JOURNAL', payload });
+            return { offline: true };
+          }
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.message || 'Failed to create journal');
+        }
+        return res.json();
+      } catch (err) {
+        if (isNetworkError(err)) {
+          enqueueOfflineAction({ type: 'CREATE_JOURNAL', payload });
+          return { offline: true };
+        }
+        throw err;
+      }
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['my-journals'] });
-      queryClient.invalidateQueries({ queryKey: ['journal-feed'] });
+    onSuccess: (data) => {
+      if (!data?.offline) {
+        queryClient.invalidateQueries({ queryKey: ['my-journals'] });
+        queryClient.invalidateQueries({ queryKey: ['journal-feed'] });
+      }
       setIsWriteModalOpen(false);
       setNewTitle('');
       setNewBody('');
       setNewHabitId('');
       setNewVisibility('PUBLIC');
-      showSuccessToast('Journal created successfully!', 'Published');
+      showSuccessToast(
+        data?.offline ? 'Journal saved offline — will sync when online' : 'Journal created successfully!',
+        data?.offline ? 'Queued Offline' : 'Published'
+      );
     },
     onError: (err: any) => {
       showErrorToast(err.message || 'Failed to publish journal', 'Error');

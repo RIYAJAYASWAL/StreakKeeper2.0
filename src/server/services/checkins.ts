@@ -14,7 +14,8 @@ import {
 
 import { config } from '@/server/lib/config';
 import { calculateCheckInXp } from '@/server/domain/xp';
-import { awardXp } from '@/server/services/xp';
+import { levelFromXp } from '@/server/domain/xp';
+import { awardXp, buildXpIdempotencyKey } from '@/server/services/xp';
 
 /**
  * Product rule: a check-in may require a journal read or journal authored on the same
@@ -172,6 +173,61 @@ export async function createCheckIn(userId: string, habitId: string, input: Crea
     }
 
     return { checkIn, streak };
+  }, { maxWait: 15000, timeout: 30000 });
+}
+
+/**
+ * Revert today's COMPLETED check-in for a habit (scoped to userId),
+ * recompute the habit streak, and reverse any XP events awarded for today's check-in.
+ */
+export async function revertTodayCheckIn(userId: string, habitId: string, nowUtc: Date) {
+  return prisma.$transaction(async (tx) => {
+    const habit = await tx.habit.findUnique({
+      where: { id: habitId },
+      include: { user: { select: { id: true, timezone: true, xp: true } } },
+    });
+
+    if (!habit || habit.userId !== userId) {
+      throw new NotFoundError('Habit not found', 'NOT_FOUND');
+    }
+
+    const localDate = toLocalDate(nowUtc, habit.user.timezone);
+    const existing = await tx.checkIn.findUnique({
+      where: { habitId_localDate: { habitId, localDate } },
+    });
+
+    if (!existing || existing.status !== CheckInStatus.COMPLETED) {
+      const streak = await persistStreak(tx, habit, localDate);
+      return { reverted: false, streak, xp: habit.user.xp };
+    }
+
+    await tx.checkIn.delete({ where: { id: existing.id } });
+    const streak = await persistStreak(tx, habit, localDate);
+
+    // Reverse today's check-in & milestone XP events so re-checking in later works accurately
+    const keys = [
+      buildXpIdempotencyKey('CHECK_IN', habitId, localDate),
+      buildXpIdempotencyKey('MILESTONE_7_DAY', habitId, localDate),
+    ];
+    const events = await tx.xpEvent.findMany({
+      where: { userId, type: { in: keys } },
+      select: { id: true, amount: true },
+    });
+
+    let nextXp = habit.user.xp;
+    if (events.length > 0) {
+      const delta = events.reduce((sum, ev) => sum + ev.amount, 0);
+      nextXp = Math.max(0, habit.user.xp - delta);
+      await tx.xpEvent.deleteMany({
+        where: { id: { in: events.map((e) => e.id) }, userId },
+      });
+      await tx.user.update({
+        where: { id: userId },
+        data: { xp: nextXp, level: levelFromXp(nextXp) },
+      });
+    }
+
+    return { reverted: true, streak, xp: nextXp };
   }, { maxWait: 15000, timeout: 30000 });
 }
 

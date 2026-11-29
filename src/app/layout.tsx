@@ -13,9 +13,11 @@ const plusJakartaSans = Plus_Jakarta_Sans({
 export const metadata: Metadata = {
   title: 'StreakKeeper',
   description: 'Gamified habit tracker with streak freezes, behavioral triggers, community groups, and AI insights.',
+  manifest: '/manifest.webmanifest',
 };
 
 import { ToastProvider } from '@/components/ui/Toast';
+import { OfflineSyncProvider } from '@/components/providers/OfflineSyncProvider';
 
 export default function RootLayout({
   children,
@@ -26,7 +28,9 @@ export default function RootLayout({
     <html lang="en" className={plusJakartaSans.variable}>
       <body className="min-h-screen bg-cream font-sans antialiased selection:bg-brand-teal/20 selection:text-navy-900">
         <QueryProvider>
-          <ToastProvider>{children}</ToastProvider>
+          <ToastProvider>
+            <OfflineSyncProvider>{children}</OfflineSyncProvider>
+          </ToastProvider>
         </QueryProvider>
       </body>
     </html>

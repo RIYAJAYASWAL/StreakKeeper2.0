@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { api, type HabitItem, type HabitStreak } from '@/lib/api';
+import { api, type CreateHabitPayload, type HabitItem, type HabitStreak } from '@/lib/api';
+import { enqueueOfflineAction, isNavigatorOffline, isNetworkError } from '@/lib/offlineSync';
 
 export interface SharedHabit {
   id: string;
@@ -60,22 +61,29 @@ export function serverHabitToSharedHabit(
     : null;
   const completedInDates = Boolean(completedDatesForHabit?.includes(todayStr));
   const completedOnServer = lastCountedStr === todayStr;
+  const isServerHabit = !habit.id.startsWith('demo-') && !habit.id.startsWith('local-');
 
-  const isCompleted = existing
-    ? existing.isCompleted
-    : completedOnServer || completedInDates;
+  // For server habits, derive today's completion strictly from today's server/local check-in
+  // so yesterday's Completed state never bleeds into a new calendar day.
+  const isCompleted = isServerHabit
+    ? completedOnServer || completedInDates
+    : existing
+      ? existing.isCompleted
+      : completedOnServer || completedInDates;
 
   const serverStreak = habit.streak?.current ?? 0;
-  const streakDays = existing
-    ? existing.isCompleted
-      ? Math.max(serverStreak, existing.streakDays)
-      : existing.streakDays
-    : isCompleted
+  const streakDays = isCompleted
+    ? completedOnServer
       ? Math.max(1, serverStreak)
-      : serverStreak;
+      : Math.max(serverStreak + 1, existing?.isCompleted ? existing.streakDays : 0, 1)
+    : serverStreak;
 
   const targetCount = existing?.targetCount ?? 1;
-  const currentCount = isCompleted ? targetCount : (existing?.currentCount ?? 0);
+  const currentCount = isCompleted
+    ? targetCount
+    : existing?.isCompleted
+      ? 0
+      : (existing?.currentCount ?? 0);
 
   return {
     id: habit.id,
@@ -96,15 +104,15 @@ export function serverHabitToSharedHabit(
     createdAt: habit.createdAt,
     streak: habit.streak
       ? {
-          ...habit.streak,
-          current: streakDays,
-          longest: Math.max(habit.streak.longest, streakDays),
-        }
+        ...habit.streak,
+        current: streakDays,
+        longest: Math.max(habit.streak.longest, streakDays),
+      }
       : {
-          current: streakDays,
-          longest: streakDays,
-          lastCountedDate: isCompleted ? todayStr : null,
-        },
+        current: streakDays,
+        longest: streakDays,
+        lastCountedDate: isCompleted ? todayStr : null,
+      },
   };
 }
 
@@ -130,12 +138,46 @@ export function getTodayDotIndex(): number {
   return day === 0 ? 6 : day - 1;
 }
 
-export function getTodayDateStr(): string {
-  const d = new Date();
+export function formatLocalDateStr(d: Date): string {
   const year = d.getFullYear();
   const month = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+export function getTodayDateStr(): string {
+  return formatLocalDateStr(new Date());
+}
+
+/**
+ * Compute the current Mon-Sun week range in local calendar dates (YYYY-MM-DD).
+ */
+export function getCurrentWeekRange(now: Date = new Date()): {
+  from: string;
+  to: string;
+  dates: string[];
+} {
+  const day = now.getDay(); // 0 is Sun, 1 is Mon...
+  const diffToMon = day === 0 ? -6 : 1 - day;
+  const monday = new Date(now);
+  monday.setDate(now.getDate() + diffToMon);
+  monday.setHours(0, 0, 0, 0);
+
+  const sunday = new Date(monday);
+  sunday.setDate(monday.getDate() + 6);
+
+  const dates: string[] = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(monday);
+    d.setDate(monday.getDate() + i);
+    dates.push(formatLocalDateStr(d));
+  }
+
+  return {
+    from: formatLocalDateStr(monday),
+    to: formatLocalDateStr(sunday),
+    dates,
+  };
 }
 
 /**
@@ -240,13 +282,68 @@ export const INITIAL_DEMO_HABITS: SharedHabit[] = [
     dots: computeWeeklyDots(false, 1),
   },
 ];
+export interface FrozenDayEntry {
+  date: string;
+  reason: string;
+  note: string;
+}
+
 const HABITS_STORAGE_KEY = 'streakkeeper_habits_v3';
 const XP_STORAGE_KEY = 'streakkeeper_xp_v3';
 const DATES_STORAGE_KEY = 'streakkeeper_dates_v3';
+const FROZEN_STORAGE_KEY = 'streakkeeper_frozen_v3';
+const MONTHLY_FREEZES_STORAGE_KEY = 'streakkeeper_monthly_freezes_v1';
 const JOURNAL_READ_DATE_STORAGE_KEY = 'streakkeeper_journal_read_date_v3';
+const ACTIVE_USER_STORAGE_KEY = 'streakkeeper_active_user_v1';
+const USER_INIT_KEY_PREFIX = 'streakkeeper_user_init_v1:';
 const EVENT_NAME = 'streakkeeper-habits-sync-v3';
 
+export const MONTHLY_FREEZE_ALLOWANCE = 3;
+
+export interface MonthlyLocalFreezeState {
+  month: string; // YYYY-MM
+  used: number;
+}
+
+export function getCurrentMonthKey(now: Date = new Date()): string {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  return `${year}-${month}`;
+}
+
+export function computeEffectiveFreezesRemaining(
+  serverRemaining?: number | null,
+  localFreezesUsed: number = 0,
+  allowance: number = MONTHLY_FREEZE_ALLOWANCE
+): number {
+  const base =
+    typeof serverRemaining === 'number' && !Number.isNaN(serverRemaining)
+      ? Math.max(0, Math.min(allowance, serverRemaining))
+      : allowance;
+  const used = Math.max(0, Math.floor(localFreezesUsed));
+  return Math.max(0, base - used);
+}
+
+export function computeFreezesUsedThisMonth(
+  effectiveRemaining: number,
+  allowance: number = MONTHLY_FREEZE_ALLOWANCE
+): number {
+  const clampedRemaining = Math.max(0, Math.min(allowance, effectiveRemaining));
+  return Math.max(0, allowance - clampedRemaining);
+}
+
 export const LEVEL_THRESHOLDS = [0, 150, 350, 600, 850, 1150, 1500, 1900, 2350, 2850];
+
+export function computeDashboardMaxStreak(
+  serverHabits?: HabitItem[] | null,
+  sharedMaxStreak: number = 0
+): number {
+  const serverMax =
+    Array.isArray(serverHabits) && serverHabits.length > 0
+      ? Math.max(...serverHabits.map((h) => h.streak?.current ?? 0), 0)
+      : 0;
+  return Math.max(serverMax, sharedMaxStreak, 0);
+}
 
 export function levelFromXp(xp: number): number {
   if (xp <= 0) return 1;
@@ -258,15 +355,21 @@ export function levelFromXp(xp: number): number {
 }
 
 export function loadStoredHabits(): SharedHabit[] {
-  if (typeof window === 'undefined') return INITIAL_DEMO_HABITS;
+  const storage = getBrowserStorage();
+  const activeUserId = getActiveUserId();
+  if (!storage) return activeUserId ? [] : INITIAL_DEMO_HABITS;
   try {
-    const raw = localStorage.getItem(HABITS_STORAGE_KEY);
+    const key = scopedKey(HABITS_STORAGE_KEY, activeUserId);
+    const raw = storage.getItem(key);
     if (raw === null) {
-      localStorage.setItem(HABITS_STORAGE_KEY, JSON.stringify(INITIAL_DEMO_HABITS));
-      return INITIAL_DEMO_HABITS;
+      const initialHabits = activeUserId ? [] : INITIAL_DEMO_HABITS;
+      storage.setItem(key, JSON.stringify(initialHabits));
+      return initialHabits;
     }
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
+      const storedFrozen = loadStoredFrozenDates();
+      const weekDates = getCurrentWeekRange().dates;
       let changed = false;
       const normalized = parsed.map((h: SharedHabit) => {
         const isDemo2 = h.id === 'demo-2';
@@ -279,6 +382,13 @@ export function loadStoredHabits(): SharedHabit[] {
           : h.isCompleted;
         const streakDays = isDemo2 && h.streakDays === 5 ? 6 : h.streakDays;
         const freshDots = computeWeeklyDots(isCompleted, streakDays);
+        const habitFrozen = storedFrozen[h.id] || [];
+        for (const f of habitFrozen) {
+          const idx = weekDates.indexOf(f.date);
+          if (idx >= 0 && idx < freshDots.length) {
+            freshDots[idx] = 'FROZEN';
+          }
+        }
 
         if (
           h.targetCount !== targetCount ||
@@ -300,56 +410,257 @@ export function loadStoredHabits(): SharedHabit[] {
         };
       });
       if (changed) {
-        localStorage.setItem(HABITS_STORAGE_KEY, JSON.stringify(normalized));
+        storage.setItem(key, JSON.stringify(normalized));
       }
       return normalized;
     }
   } catch (err) {
     console.warn('Failed to parse stored habits', err);
   }
-  return INITIAL_DEMO_HABITS;
+  return activeUserId ? [] : INITIAL_DEMO_HABITS;
 }
 
 export function loadStoredXp(): number {
-  if (typeof window === 'undefined') return 450;
+  const storage = getBrowserStorage();
+  const activeUserId = getActiveUserId();
+  const fallbackXp = activeUserId ? 0 : 450;
+  if (!storage) return fallbackXp;
   try {
-    const raw = localStorage.getItem(XP_STORAGE_KEY);
+    const key = scopedKey(XP_STORAGE_KEY, activeUserId);
+    const raw = storage.getItem(key);
     if (raw !== null) {
       const val = parseInt(raw, 10);
       if (!isNaN(val)) return Math.max(0, val);
     }
-    localStorage.setItem(XP_STORAGE_KEY, '450');
-  } catch {}
-  return 450;
+    storage.setItem(key, String(fallbackXp));
+  } catch { }
+  return fallbackXp;
 }
 
 export function loadStoredDates(): Record<string, string[]> {
+  const storage = getBrowserStorage();
+  const activeUserId = getActiveUserId();
   const todayStr = getTodayDateStr();
-  const initial: Record<string, string[]> = {
-    'demo-1': [todayStr],
-  };
+  const initial: Record<string, string[]> = activeUserId
+    ? {}
+    : {
+      'demo-1': [todayStr],
+    };
 
-  if (typeof window === 'undefined') return initial;
+  if (!storage) return initial;
   try {
-    const raw = localStorage.getItem(DATES_STORAGE_KEY);
+    const key = scopedKey(DATES_STORAGE_KEY, activeUserId);
+    const raw = storage.getItem(key);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (typeof parsed === 'object' && parsed !== null) {
         return parsed;
       }
     }
-    localStorage.setItem(DATES_STORAGE_KEY, JSON.stringify(initial));
-  } catch {}
+    storage.setItem(key, JSON.stringify(initial));
+  } catch { }
   return initial;
 }
 
 export function loadLastJournalReadDate(): string | null {
-  if (typeof window === 'undefined') return null;
+  const storage = getBrowserStorage();
+  if (!storage) return null;
   try {
-    return localStorage.getItem(JOURNAL_READ_DATE_STORAGE_KEY);
+    return storage.getItem(scopedKey(JOURNAL_READ_DATE_STORAGE_KEY));
   } catch {
     return null;
   }
+}
+
+export function loadStoredFrozenDates(): Record<string, FrozenDayEntry[]> {
+  const storage = getBrowserStorage();
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(scopedKey(FROZEN_STORAGE_KEY));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (typeof parsed === 'object' && parsed !== null) {
+        return parsed;
+      }
+    }
+  } catch { }
+  return {};
+}
+
+export function saveFrozenDates(frozenDates: Record<string, FrozenDayEntry[]>): void {
+  const storage = getBrowserStorage();
+  if (!storage) return;
+  try {
+    storage.setItem(scopedKey(FROZEN_STORAGE_KEY), JSON.stringify(frozenDates));
+  } catch { }
+}
+
+function getBrowserStorage(): Storage | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+  } catch {
+    return null;
+  }
+}
+
+export function getActiveUserId(): string | null {
+  const storage = getBrowserStorage();
+  if (!storage) return null;
+  try {
+    return storage.getItem(ACTIVE_USER_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function scopedKey(baseKey: string, userId: string | null = getActiveUserId()): string {
+  return userId ? `${baseKey}:${userId}` : baseKey;
+}
+
+function dispatchSyncSnapshot() {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(
+      new CustomEvent(EVENT_NAME, {
+        detail: {
+          habits: loadStoredHabits(),
+          xp: loadStoredXp(),
+          dates: loadStoredDates(),
+          frozenDates: loadStoredFrozenDates(),
+          localFreezesUsed: loadLocalFreezesUsed(),
+          lastJournalReadDate: loadLastJournalReadDate(),
+        },
+      })
+    );
+  } catch { }
+}
+
+/**
+ * Bind client habit/XP/freeze storage to the authenticated user's ID.
+ * Brand-new accounts (0 XP and 0 server habits) start cleanly from 0 with empty habits.
+ */
+export function ensureStoreReadyForUser(user: {
+  id: string;
+  xp?: number;
+  hasServerHabits?: boolean;
+}): void {
+  const storage = getBrowserStorage();
+  if (!storage || !user?.id) return;
+
+  try {
+    const prevUserId = storage.getItem(ACTIVE_USER_STORAGE_KEY);
+    const initKey = `${USER_INIT_KEY_PREFIX}${user.id}`;
+    const alreadyInitialized = storage.getItem(initKey) === '1';
+
+    if (!alreadyInitialized) {
+      const serverXp = Math.max(0, user.xp ?? 0);
+      const isFreshAccount = serverXp === 0 && !user.hasServerHabits;
+      const legacyHabitsRaw = storage.getItem(HABITS_STORAGE_KEY);
+      const canMigrateLegacy =
+        prevUserId === null && !isFreshAccount && legacyHabitsRaw !== null;
+
+      if (canMigrateLegacy) {
+        const legacyKeys = [
+          HABITS_STORAGE_KEY,
+          XP_STORAGE_KEY,
+          DATES_STORAGE_KEY,
+          FROZEN_STORAGE_KEY,
+          MONTHLY_FREEZES_STORAGE_KEY,
+          JOURNAL_READ_DATE_STORAGE_KEY,
+        ];
+        for (const baseKey of legacyKeys) {
+          const val = storage.getItem(baseKey);
+          if (val !== null && storage.getItem(scopedKey(baseKey, user.id)) === null) {
+            storage.setItem(scopedKey(baseKey, user.id), val);
+          }
+        }
+      } else {
+        storage.setItem(scopedKey(HABITS_STORAGE_KEY, user.id), JSON.stringify([]));
+        storage.setItem(scopedKey(XP_STORAGE_KEY, user.id), String(serverXp));
+        storage.setItem(scopedKey(DATES_STORAGE_KEY, user.id), JSON.stringify({}));
+        storage.setItem(scopedKey(FROZEN_STORAGE_KEY, user.id), JSON.stringify({}));
+        storage.setItem(
+          scopedKey(MONTHLY_FREEZES_STORAGE_KEY, user.id),
+          JSON.stringify({ month: getCurrentMonthKey(), used: 0 })
+        );
+        storage.removeItem(scopedKey(JOURNAL_READ_DATE_STORAGE_KEY, user.id));
+      }
+      storage.setItem(initKey, '1');
+    }
+
+    if (prevUserId !== user.id) {
+      storage.setItem(ACTIVE_USER_STORAGE_KEY, user.id);
+      dispatchSyncSnapshot();
+    }
+  } catch { }
+}
+
+export function clearActiveStoreUser(): void {
+  const storage = getBrowserStorage();
+  if (!storage) return;
+  try {
+    storage.removeItem(ACTIVE_USER_STORAGE_KEY);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent(EVENT_NAME, {
+          detail: {
+            habits: [],
+            xp: 0,
+            dates: {},
+            frozenDates: {},
+            localFreezesUsed: 0,
+            lastJournalReadDate: null,
+          },
+        })
+      );
+    }
+  } catch { }
+}
+
+export function loadLocalFreezesUsed(monthKey: string = getCurrentMonthKey()): number {
+  const storage = getBrowserStorage();
+  if (!storage) return 0;
+  try {
+    const key = scopedKey(MONTHLY_FREEZES_STORAGE_KEY);
+    const raw = storage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<MonthlyLocalFreezeState> | null;
+      if (parsed && parsed.month === monthKey && typeof parsed.used === 'number' && !Number.isNaN(parsed.used)) {
+        return Math.max(0, Math.min(MONTHLY_FREEZE_ALLOWANCE, Math.floor(parsed.used)));
+      }
+      if (parsed && parsed.month && parsed.month !== monthKey) {
+        // New calendar month resets local freeze usage cleanly
+        storage.setItem(
+          key,
+          JSON.stringify({ month: monthKey, used: 0 })
+        );
+      }
+    }
+  } catch { }
+  return 0;
+}
+
+export function consumeLocalFreezeInStorage(monthKey: string = getCurrentMonthKey()): number {
+  const current = loadLocalFreezesUsed(monthKey);
+  const nextUsed = Math.min(MONTHLY_FREEZE_ALLOWANCE, current + 1);
+  const storage = getBrowserStorage();
+  if (storage && typeof window !== 'undefined') {
+    try {
+      storage.setItem(
+        scopedKey(MONTHLY_FREEZES_STORAGE_KEY),
+        JSON.stringify({ month: monthKey, used: nextUsed })
+      );
+      window.dispatchEvent(
+        new CustomEvent(EVENT_NAME, {
+          detail: {
+            localFreezesUsed: nextUsed,
+          },
+        })
+      );
+    } catch { }
+  }
+  return nextUsed;
 }
 
 export function canClaimDailyJournalXp(
@@ -364,11 +675,12 @@ export function saveState(
   xp: number,
   dates: Record<string, string[]>
 ) {
-  if (typeof window === 'undefined') return;
+  const storage = getBrowserStorage();
+  if (!storage || typeof window === 'undefined') return;
   try {
-    localStorage.setItem(HABITS_STORAGE_KEY, JSON.stringify(habits));
-    localStorage.setItem(XP_STORAGE_KEY, String(xp));
-    localStorage.setItem(DATES_STORAGE_KEY, JSON.stringify(dates));
+    storage.setItem(scopedKey(HABITS_STORAGE_KEY), JSON.stringify(habits));
+    storage.setItem(scopedKey(XP_STORAGE_KEY), String(xp));
+    storage.setItem(scopedKey(DATES_STORAGE_KEY), JSON.stringify(dates));
 
     window.dispatchEvent(
       new CustomEvent(EVENT_NAME, {
@@ -377,6 +689,8 @@ export function saveState(
           xp,
           level: levelFromXp(xp),
           dates,
+          frozenDates: loadStoredFrozenDates(),
+          localFreezesUsed: loadLocalFreezesUsed(),
           lastJournalReadDate: loadLastJournalReadDate(),
         },
       })
@@ -387,22 +701,119 @@ export function saveState(
 }
 
 /**
- * Sync habit completion toggle and XP delta with backend endpoints and refresh queries.
+ * Create a local-only habit (used when offline) and persist it immediately in localStorage.
+ */
+export function createLocalHabit(input: CreateHabitPayload): SharedHabit {
+  const todayStr = getTodayDateStr();
+  const habit: SharedHabit = {
+    id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: input.name,
+    category: input.category,
+    frequencyType: input.frequencyType || 'DAILY',
+    subtitle: formatHabitSubtitle({
+      frequencyType: input.frequencyType || 'DAILY',
+      category: input.category,
+      targetPerPeriod: input.targetPerPeriod ?? null,
+    }),
+    currentCount: 0,
+    targetCount: 1,
+    isCompleted: false,
+    streakDays: 0,
+    dots: computeWeeklyDots(false, 0),
+    targetPerPeriod: input.targetPerPeriod ?? null,
+    daysOfWeek: input.daysOfWeek ?? [],
+    intervalDays: input.intervalDays ?? null,
+    description: input.description ?? null,
+    startDate: input.startDate || todayStr,
+    createdAt: new Date().toISOString(),
+    streak: { current: 0, longest: 0, lastCountedDate: null },
+  };
+
+  const current = loadStoredHabits();
+  const nextHabits = [habit, ...current];
+  saveState(nextHabits, loadStoredXp(), loadStoredDates());
+  return habit;
+}
+
+/**
+ * Replace a temporary local-* habit with its synced server HabitItem once online.
+ */
+export function replaceLocalHabitWithServer(localId: string, serverHabit: HabitItem): void {
+  const current = loadStoredHabits();
+  const currentDates = loadStoredDates();
+  const existingLocal = current.find((h) => h.id === localId);
+
+  if (currentDates[localId]) {
+    const mergedDates = new Set([...(currentDates[serverHabit.id] || []), ...currentDates[localId]]);
+    currentDates[serverHabit.id] = Array.from(mergedDates);
+    delete currentDates[localId];
+  }
+
+  const mapped = serverHabitToSharedHabit(
+    serverHabit,
+    existingLocal,
+    currentDates[serverHabit.id]
+  );
+
+  const withoutDup = current.filter((h) => h.id !== localId && h.id !== serverHabit.id);
+  const nextHabits = [mapped, ...withoutDup];
+  saveState(nextHabits, loadStoredXp(), currentDates);
+}
+
+/**
+ * Sync habit completion toggle and XP delta with backend endpoints, queueing offline if needed.
  */
 export async function syncHabitCompletionWithServer(
   habitId: string,
   willBeCompleted: boolean,
   queryClient: { invalidateQueries: (opts: { queryKey: unknown[] }) => Promise<void> | void }
 ) {
-  const isServerHabit = !habitId.startsWith('demo-') && !habitId.startsWith('local-');
+  const isDemo = habitId.startsWith('demo-');
+  const isLocal = habitId.startsWith('local-');
+  const isServerHabit = !isDemo && !isLocal;
 
-  if (isServerHabit && willBeCompleted) {
-    // createCheckIn already awards +10 XP on the backend; calling addXp too would double-award.
-    try {
-      await api.checkins.create(habitId);
-    } catch (err) {
-      console.warn('Backend checkin sync failed', err);
+  const queueFallback = () => {
+    if (isServerHabit || isLocal) {
+      enqueueOfflineAction({
+        type: willBeCompleted ? 'CHECK_IN' : 'REVERT_CHECK_IN',
+        habitId,
+      });
+    } else {
+      enqueueOfflineAction({
+        type: 'ADD_XP',
+        amount: willBeCompleted ? 10 : -10,
+        habitId,
+        action: willBeCompleted ? 'CHECK_IN' : 'REVERT',
+      });
     }
+  };
+
+  if (isNavigatorOffline()) {
+    queueFallback();
+    return;
+  }
+
+  if (isServerHabit) {
+    // create/revert already handle CheckIn, Streak, and XP atomically on the backend
+    try {
+      if (willBeCompleted) {
+        await api.checkins.create(habitId);
+      } else {
+        await api.checkins.revert(habitId);
+      }
+    } catch (err) {
+      if (isNetworkError(err)) {
+        queueFallback();
+      } else {
+        console.warn('Backend checkin sync failed', err);
+      }
+    }
+  } else if (isLocal) {
+    // Queue check-in / revert so it replays cleanly once the local habit syncs
+    enqueueOfflineAction({
+      type: willBeCompleted ? 'CHECK_IN' : 'REVERT_CHECK_IN',
+      habitId,
+    });
   } else {
     try {
       await api.me.addXp({
@@ -411,7 +822,11 @@ export async function syncHabitCompletionWithServer(
         action: willBeCompleted ? 'CHECK_IN' : 'REVERT',
       });
     } catch (err) {
-      console.warn('Backend XP update error', err);
+      if (isNetworkError(err)) {
+        queueFallback();
+      } else {
+        console.warn('Backend XP update error', err);
+      }
     }
   }
 
@@ -471,10 +886,10 @@ export function applyHabitProgressTransition(
       dots: newDots,
       streak: h.streak
         ? {
-            ...h.streak,
-            current: newStreak,
-            longest: Math.max(h.streak.longest, newStreak),
-          }
+          ...h.streak,
+          current: newStreak,
+          longest: Math.max(h.streak.longest, newStreak),
+        }
         : h.streak,
     };
   });
@@ -495,9 +910,11 @@ export function applyHabitProgressTransition(
  * Hook to read and interact with synchronized habits, XP, level, and heatmap dates
  */
 export function useSharedHabits() {
-  const [habits, setHabits] = useState<SharedHabit[]>(INITIAL_DEMO_HABITS);
-  const [xp, setXp] = useState<number>(450);
+  const [habits, setHabits] = useState<SharedHabit[]>([]);
+  const [xp, setXp] = useState<number>(0);
   const [completedDates, setCompletedDates] = useState<Record<string, string[]>>({});
+  const [frozenDates, setFrozenDates] = useState<Record<string, FrozenDayEntry[]>>({});
+  const [localFreezesUsed, setLocalFreezesUsed] = useState<number>(0);
   const [lastJournalReadDate, setLastJournalReadDate] = useState<string | null>(null);
   const [isLoaded, setIsLoaded] = useState(false);
 
@@ -506,6 +923,8 @@ export function useSharedHabits() {
     setHabits(loadStoredHabits());
     setXp(loadStoredXp());
     setCompletedDates(loadStoredDates());
+    setFrozenDates(loadStoredFrozenDates());
+    setLocalFreezesUsed(loadLocalFreezesUsed());
     setLastJournalReadDate(loadLastJournalReadDate());
     setIsLoaded(true);
 
@@ -514,6 +933,10 @@ export function useSharedHabits() {
         if (e.detail.habits) setHabits(e.detail.habits);
         if (typeof e.detail.xp === 'number') setXp(e.detail.xp);
         if (e.detail.dates) setCompletedDates(e.detail.dates);
+        if (e.detail.frozenDates) setFrozenDates(e.detail.frozenDates);
+        if (typeof e.detail.localFreezesUsed === 'number') {
+          setLocalFreezesUsed(e.detail.localFreezesUsed);
+        }
         if (e.detail.lastJournalReadDate !== undefined) {
           setLastJournalReadDate(e.detail.lastJournalReadDate);
         }
@@ -521,20 +944,28 @@ export function useSharedHabits() {
         setHabits(loadStoredHabits());
         setXp(loadStoredXp());
         setCompletedDates(loadStoredDates());
+        setFrozenDates(loadStoredFrozenDates());
+        setLocalFreezesUsed(loadLocalFreezesUsed());
         setLastJournalReadDate(loadLastJournalReadDate());
       }
     };
 
     const handleStorage = (e: StorageEvent) => {
       if (
-        e.key === HABITS_STORAGE_KEY ||
-        e.key === XP_STORAGE_KEY ||
-        e.key === DATES_STORAGE_KEY ||
-        e.key === JOURNAL_READ_DATE_STORAGE_KEY
+        e.key &&
+        (e.key.startsWith(HABITS_STORAGE_KEY) ||
+          e.key.startsWith(XP_STORAGE_KEY) ||
+          e.key.startsWith(DATES_STORAGE_KEY) ||
+          e.key.startsWith(FROZEN_STORAGE_KEY) ||
+          e.key.startsWith(MONTHLY_FREEZES_STORAGE_KEY) ||
+          e.key.startsWith(JOURNAL_READ_DATE_STORAGE_KEY) ||
+          e.key === ACTIVE_USER_STORAGE_KEY)
       ) {
         setHabits(loadStoredHabits());
         setXp(loadStoredXp());
         setCompletedDates(loadStoredDates());
+        setFrozenDates(loadStoredFrozenDates());
+        setLocalFreezesUsed(loadLocalFreezesUsed());
         setLastJournalReadDate(loadLastJournalReadDate());
       }
     };
@@ -628,10 +1059,11 @@ export function useSharedHabits() {
       return false;
     }
 
-    if (typeof window !== 'undefined') {
+    const storage = getBrowserStorage();
+    if (storage) {
       try {
-        localStorage.setItem(JOURNAL_READ_DATE_STORAGE_KEY, todayStr);
-      } catch {}
+        storage.setItem(scopedKey(JOURNAL_READ_DATE_STORAGE_KEY), todayStr);
+      } catch { }
     }
 
     const nextXp = loadStoredXp() + 5;
@@ -665,6 +1097,12 @@ export function useSharedHabits() {
     saveState(nextHabits, loadStoredXp(), currentDates);
   }, []);
 
+  const addLocalHabit = useCallback((input: CreateHabitPayload): SharedHabit => {
+    const created = createLocalHabit(input);
+    setHabits(loadStoredHabits());
+    return created;
+  }, []);
+
   const removeHabit = useCallback((habitId: string) => {
     const current = loadStoredHabits();
     const nextHabits = current.filter((h) => h.id !== habitId);
@@ -677,11 +1115,64 @@ export function useSharedHabits() {
     saveState(nextHabits, loadStoredXp(), currentDates);
   }, []);
 
+  const recordRestoredStreak = useCallback(
+    (habitId: string, entry: FrozenDayEntry, newStreak?: number) => {
+      const currentFrozen = loadStoredFrozenDates();
+      const existingList = currentFrozen[habitId] || [];
+      const filtered = existingList.filter((f) => f.date !== entry.date);
+      const nextFrozen = {
+        ...currentFrozen,
+        [habitId]: [...filtered, entry],
+      };
+      saveFrozenDates(nextFrozen);
+      setFrozenDates(nextFrozen);
+
+      const weekDates = getCurrentWeekRange().dates;
+      const weekIdx = weekDates.indexOf(entry.date);
+      const currentHabits = loadStoredHabits();
+      const nextHabits = currentHabits.map((h) => {
+        if (h.id !== habitId) return h;
+        const updatedStreak =
+          typeof newStreak === 'number' ? newStreak : Math.max(h.streakDays + 1, 1);
+        const nextDots = [...(h.dots || computeWeeklyDots(h.isCompleted, updatedStreak))];
+        if (weekIdx >= 0 && weekIdx < nextDots.length) {
+          nextDots[weekIdx] = 'FROZEN';
+        }
+        return {
+          ...h,
+          streakDays: updatedStreak,
+          dots: nextDots,
+          streak: h.streak
+            ? {
+              ...h.streak,
+              current: updatedStreak,
+              longest: Math.max(h.streak.longest, updatedStreak),
+            }
+            : {
+              current: updatedStreak,
+              longest: updatedStreak,
+              lastCountedDate: entry.date,
+            },
+        };
+      });
+
+      setHabits(nextHabits);
+      saveState(nextHabits, loadStoredXp(), loadStoredDates());
+    },
+    []
+  );
+
+  const consumeLocalFreeze = useCallback(() => {
+    const nextUsed = consumeLocalFreezeInStorage();
+    setLocalFreezesUsed(nextUsed);
+    return nextUsed;
+  }, []);
+
   // Summary computed values
   const completedToday = habits.filter((h) => h.isCompleted).length;
   const totalHabits = habits.length;
   const completionRate = totalHabits > 0 ? Math.round((completedToday / totalHabits) * 100) : 0;
-  const maxStreak = habits.length > 0 ? Math.max(...habits.map((h) => h.streakDays)) : 7;
+  const maxStreak = habits.length > 0 ? Math.max(...habits.map((h) => h.streakDays)) : 0;
   const level = levelFromXp(xp);
 
   return {
@@ -691,6 +1182,7 @@ export function useSharedHabits() {
     incrementHabit,
     syncServerHabits,
     addServerHabit,
+    addLocalHabit,
     removeHabit,
     completedToday,
     totalHabits,
@@ -700,6 +1192,10 @@ export function useSharedHabits() {
     level,
     isHabitCompletedOnDate,
     addXp,
+    frozenDates,
+    recordRestoredStreak,
+    localFreezesUsed,
+    consumeLocalFreeze,
     hasReadJournalToday,
     claimDailyJournalReadXp,
   };

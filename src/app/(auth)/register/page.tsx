@@ -8,6 +8,7 @@ import { signIn } from 'next-auth/react';
 import { Eye, EyeOff, Loader2, ChevronDown } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useToast } from '@/components/ui/Toast';
+import { clearActiveStoreUser } from '@/lib/habitsStore';
 
 const COMMON_TIMEZONES = [
   'America/New_York',
@@ -91,7 +92,8 @@ export default function RegisterPage() {
         timezone,
       });
 
-      // 2. Automatically log in user via Auth.js credentials
+      // 2. Clear any prior browser session state and sign in as the new user
+      clearActiveStoreUser();
       const signInRes = await signIn('credentials', {
         email: email.trim().toLowerCase(),
         password,

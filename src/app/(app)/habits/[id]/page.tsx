@@ -135,6 +135,7 @@ export default function HabitDetailPage() {
   // Synchronized shared habits state across the app
   const {
     habits: sharedHabits,
+    frozenDates,
     toggleHabit: toggleSharedHabit,
     isHabitCompletedOnDate,
     addServerHabit,
@@ -313,9 +314,10 @@ export default function HabitDetailPage() {
   });
 
   // Prepare Heatmap Days synced with actual habit data
+  const liveCurrentStreak = sharedHabit?.streakDays ?? habit?.streak?.current ?? 0;
+  const liveLongestStreak = Math.max(habit?.streak?.longest ?? 0, liveCurrentStreak);
+
   const heatmapDays = useMemo<HeatmapDay[]>(() => {
-    const curStreak = habit?.streak?.current ?? 7;
-    const bestStreak = habit?.streak?.longest ?? 14;
     const startStr = habit?.startDate ? String(habit.startDate).slice(0, 10) : '2026-06-01';
 
     if (habitId.startsWith('demo-') || !heatmapData?.days || heatmapData.days.length === 0) {
@@ -323,9 +325,10 @@ export default function HabitDetailPage() {
         52,
         habit?.frequencyType === 'CUSTOM' ? habit?.daysOfWeek : undefined,
         habitId,
-        curStreak,
-        bestStreak,
-        startStr
+        liveCurrentStreak,
+        liveLongestStreak,
+        startStr,
+        isCompletedToday
       );
     }
 
@@ -344,7 +347,7 @@ export default function HabitDetailPage() {
         note: d.note,
       };
     });
-  }, [habitId, heatmapData, habit]);
+  }, [habitId, heatmapData, habit, liveCurrentStreak, liveLongestStreak, isCompletedToday]);
 
   const config = getCategoryConfig(habit?.category || 'HEALTH');
 
@@ -390,7 +393,7 @@ export default function HabitDetailPage() {
           <span>Back to Habits</span>
         </Link>
 
-        {/* Action Buttons: Mark Completed, Edit & Archive */}
+        {/* Action Buttons: Mark Completed, Restore Streak, Edit & Archive */}
         <div className="flex items-center gap-2.5 flex-wrap">
           <Button
             variant={isCompletedToday ? 'secondary' : 'primary'}
@@ -405,6 +408,13 @@ export default function HabitDetailPage() {
           >
             {isCompletedToday ? 'Completed Today' : 'Mark Completed'}
           </Button>
+          <Link
+            href={`/restore?habitId=${encodeURIComponent(habit.id)}`}
+            className="inline-flex items-center justify-center gap-1.5 font-semibold rounded-btn border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 px-3 py-1.5 text-xs transition-all duration-150"
+          >
+            <Snowflake className="w-3.5 h-3.5" />
+            <span>Restore Streak</span>
+          </Link>
           <Button
             variant="secondary"
             size="sm"
@@ -464,7 +474,7 @@ export default function HabitDetailPage() {
                 <span>Current</span>
               </div>
               <div className="text-2xl font-extrabold text-navy-900 mt-0.5">
-                {habit.streak?.current ?? 0}
+                {liveCurrentStreak}
                 <span className="text-xs font-semibold text-slate-400 ml-1">days</span>
               </div>
             </div>
@@ -476,7 +486,7 @@ export default function HabitDetailPage() {
                 <span>Best</span>
               </div>
               <div className="text-2xl font-extrabold text-navy-900 mt-0.5">
-                {habit.streak?.longest ?? 0}
+                {liveLongestStreak}
                 <span className="text-xs font-semibold text-slate-400 ml-1">days</span>
               </div>
             </div>
@@ -492,6 +502,7 @@ export default function HabitDetailPage() {
         scheduledDaysOfWeek={habit.frequencyType === 'CUSTOM' ? habit.daysOfWeek : undefined}
         isLoading={isHeatmapLoading}
         isCompletedToday={isCompletedToday}
+        frozenEntries={frozenDates[habit.id]}
         onToggleToday={handleToggleToday}
       />
 

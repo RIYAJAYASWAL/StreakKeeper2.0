@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   ArrowLeft,
@@ -16,6 +16,12 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api, HabitItem } from '@/lib/api';
 import { Button } from '@/components/ui/Button';
 import { useToast } from '@/components/ui/Toast';
+import {
+  computeEffectiveFreezesRemaining,
+  formatLocalDateStr,
+  useSharedHabits,
+} from '@/lib/habitsStore';
+import { buildRestorableHabits, resolveSelectedHabitId } from '@/lib/restoreUtils';
 
 export type FreezeReasonTag =
   | 'SICK'
@@ -25,6 +31,16 @@ export type FreezeReasonTag =
   | 'FORGOT'
   | 'STRESS'
   | 'OTHER';
+
+const REASON_TAG_LABELS: Record<FreezeReasonTag, string> = {
+  SICK: 'Sick',
+  TRAVEL: 'Travel',
+  WORK: 'Work',
+  POOR_SLEEP: 'Poor sleep',
+  FORGOT: 'Forgot',
+  STRESS: 'Stress',
+  OTHER: 'Other',
+};
 
 // Fallback demo habits matching reference screenshot exactly
 const DEFAULT_RESTORABLE_HABITS: Array<HabitItem & { restorableDays: string[] }> = [
@@ -84,12 +100,19 @@ export function RestoreStreakCard({
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const { success: showSuccessToast, error: showErrorToast } = useToast();
+  const {
+    habits: sharedHabits,
+    recordRestoredStreak,
+    localFreezesUsed,
+    consumeLocalFreeze,
+  } = useSharedHabits();
+  const appliedParamRef = useRef<string | null>(null);
 
   const habitIdParam = preselectedHabitId || searchParams?.get('habitId') || '';
   const dateParam = searchParams?.get('date') || '';
 
   // Form states
-  const [selectedHabitId, setSelectedHabitId] = useState<string>('');
+  const [selectedHabitId, setSelectedHabitId] = useState<string>(habitIdParam);
   const [selectedDate, setSelectedDate] = useState<string>('');
   const [selectedReasonTag, setSelectedReasonTag] = useState<FreezeReasonTag>('OTHER');
   const [note, setNote] = useState<string>('');
@@ -130,7 +153,7 @@ export function RestoreStreakCard({
     for (let i = 1; i <= 3; i++) {
       const d = new Date(now);
       d.setDate(now.getDate() - i);
-      const dateStr = d.toISOString().slice(0, 10);
+      const dateStr = formatLocalDateStr(d);
       days.push({
         date: dateStr,
         label: i === 1 ? 'Yesterday' : `${i} days ago`,
@@ -139,35 +162,18 @@ export function RestoreStreakCard({
     return days;
   }, []);
 
-  // Compute habits with restorable days
+  // Compute habits with restorable days (merging server habits and shared/demo habits)
   const restorableHabits = useMemo(() => {
-    if (freezeStatus?.habits && freezeStatus.habits.length > 0 && serverHabits && serverHabits.length > 0) {
-      const restorableMap = new Map<string, string[]>();
-      freezeStatus.habits.forEach((h) => {
-        if (h.restorableDays && h.restorableDays.length > 0) {
-          restorableMap.set(h.habitId, h.restorableDays);
-        }
-      });
-
-      const list = serverHabits
-        .filter((h) => restorableMap.has(h.id))
-        .map((h) => ({
-          ...h,
-          restorableDays: restorableMap.get(h.id) || [],
-        }));
-
-      if (list.length > 0) return list;
-    }
-
-    if (serverHabits && serverHabits.length > 0) {
-      return serverHabits.map((h) => ({
-        ...h,
-        restorableDays: [recentDays[0].date, recentDays[1].date],
-      }));
-    }
-
-    return DEFAULT_RESTORABLE_HABITS;
-  }, [freezeStatus, serverHabits, recentDays]);
+    return buildRestorableHabits({
+      serverHabits,
+      sharedHabits,
+      freezeStatus,
+      fallbackHabits: DEFAULT_RESTORABLE_HABITS,
+      recentDates: recentDays.map((d) => d.date),
+      preferredHabitId: habitIdParam,
+      allowFallbackWhenEmpty: !Array.isArray(serverHabits),
+    });
+  }, [freezeStatus, serverHabits, sharedHabits, recentDays, habitIdParam]);
 
   // Selected habit entity
   const currentHabit = useMemo(() => {
@@ -190,14 +196,19 @@ export function RestoreStreakCard({
     return filtered.length > 0 ? filtered : recentDays;
   }, [currentHabit, recentDays, dateParam]);
 
-  // Auto-select habit and date on initial load or param change
+  // Auto-select habit only on initial load or when habitIdParam changes (never overwrite user selection)
   useEffect(() => {
-    if (restorableHabits.length > 0) {
-      const targetHabit =
-        restorableHabits.find((h) => h.id === habitIdParam) || restorableHabits[0];
-      setSelectedHabitId(targetHabit.id);
+    const { nextSelectedId, nextAppliedParam } = resolveSelectedHabitId({
+      currentSelectedId: selectedHabitId,
+      habitIdParam,
+      appliedParam: appliedParamRef.current,
+      restorableHabits,
+    });
+    appliedParamRef.current = nextAppliedParam;
+    if (nextSelectedId && nextSelectedId !== selectedHabitId) {
+      setSelectedHabitId(nextSelectedId);
     }
-  }, [restorableHabits, habitIdParam]);
+  }, [restorableHabits, habitIdParam, selectedHabitId]);
 
   useEffect(() => {
     if (dateParam && availableDates.some((d) => d.date === dateParam)) {
@@ -207,8 +218,11 @@ export function RestoreStreakCard({
     }
   }, [availableDates, selectedDate, dateParam]);
 
-  // Freezes Remaining count (default to 2 matching the reference UI)
-  const freezesRemaining = freezeStatus?.freezesRemaining ?? 2;
+  // Freezes Remaining count (3 per month allowance minus any local/server freezes used)
+  const freezesRemaining = computeEffectiveFreezesRemaining(
+    freezeStatus?.freezesRemaining,
+    localFreezesUsed
+  );
   const hasZeroFreezes = freezesRemaining <= 0;
 
   // Restore Streak Mutation to POST /api/habits/:id/freeze
@@ -220,28 +234,61 @@ export function RestoreStreakCard({
       if (!selectedDate) {
         throw new Error('Please select a missed date to restore');
       }
+      if (freezesRemaining <= 0) {
+        throw new Error('No streak freezes remaining this month');
+      }
 
       // Backend requires non-empty note; provide default if left blank
       const notePayload = note.trim() || 'Streak freeze applied for consistency.';
 
-      // If demo habit, simulate instant optimistic success
-      if (selectedHabitId.startsWith('demo-')) {
-        await new Promise((resolve) => setTimeout(resolve, 500));
+      // If demo or local habit, persist freeze usage locally for this month
+      if (selectedHabitId.startsWith('demo-') || selectedHabitId.startsWith('local-')) {
+        await new Promise((resolve) => setTimeout(resolve, 400));
         const prevStreak = currentHabit?.streak?.current ?? 5;
         return {
+          isLocalRestore: true as const,
           streak: { current: prevStreak + 1, longest: Math.max(prevStreak + 1, currentHabit?.streak?.longest ?? 10) },
           freezesRemaining: Math.max(0, freezesRemaining - 1),
         };
       }
 
-      return api.freezes.apply(selectedHabitId, {
+      const res = await api.freezes.apply(selectedHabitId, {
         localDate: selectedDate,
         reasonTag: selectedReasonTag,
         note: notePayload,
       });
+      return {
+        ...res,
+        isLocalRestore: false as const,
+      };
     },
     onSuccess: (data) => {
+      if (data.isLocalRestore) {
+        consumeLocalFreeze();
+      } else if (typeof data.freezesRemaining === 'number') {
+        queryClient.setQueryData(['freezes-status'], (prev: any) =>
+          prev ? { ...prev, freezesRemaining: data.freezesRemaining } : prev
+        );
+        queryClient.setQueryData(['freeze-status'], (prev: any) =>
+          prev ? { ...prev, freezesRemaining: data.freezesRemaining } : prev
+        );
+        queryClient.setQueryData(['user-profile'], (prev: any) =>
+          prev ? { ...prev, freezesRemaining: data.freezesRemaining } : prev
+        );
+      }
+
       const streakNum = data.streak?.current ?? (currentHabit?.streak?.current ?? 5) + 1;
+      const notePayload = note.trim() || 'Streak freeze applied for consistency.';
+      recordRestoredStreak(
+        selectedHabitId,
+        {
+          date: selectedDate,
+          reason: REASON_TAG_LABELS[selectedReasonTag] || 'Other',
+          note: notePayload,
+        },
+        streakNum
+      );
+
       setRestoredStreak(streakNum);
       setIsSuccessAnimating(true);
 
@@ -252,9 +299,11 @@ export function RestoreStreakCard({
 
       // Invalidate relevant queries across dashboard
       queryClient.invalidateQueries({ queryKey: ['freezes-status'] });
+      queryClient.invalidateQueries({ queryKey: ['freeze-status'] });
       queryClient.invalidateQueries({ queryKey: ['user-profile'] });
       queryClient.invalidateQueries({ queryKey: ['habits'] });
       queryClient.invalidateQueries({ queryKey: ['habit-detail'] });
+      queryClient.invalidateQueries({ queryKey: ['habit-checkins'] });
       queryClient.invalidateQueries({ queryKey: ['today-habits'] });
       queryClient.invalidateQueries({ queryKey: ['habit-heatmap'] });
       queryClient.invalidateQueries({ queryKey: ['triggers'] });
@@ -403,7 +452,10 @@ export function RestoreStreakCard({
                   <select
                     id="habit-select"
                     value={selectedHabitId}
-                    onChange={(e) => setSelectedHabitId(e.target.value)}
+                    onChange={(e) => {
+                      appliedParamRef.current = habitIdParam || '__user_selected__';
+                      setSelectedHabitId(e.target.value);
+                    }}
                     className="w-full appearance-none rounded-xl border border-slate-200/90 bg-white py-3 pl-10 pr-10 text-sm font-semibold text-[#0B1635] focus:outline-none focus:ring-2 focus:ring-blue-500/10 focus:border-[#0B1635] transition-all cursor-pointer shadow-2xs"
                   >
                     {restorableHabits.map((habit) => (

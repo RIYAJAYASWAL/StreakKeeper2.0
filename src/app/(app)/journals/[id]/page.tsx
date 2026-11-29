@@ -24,6 +24,7 @@ import { useToast } from '@/components/ui/Toast';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { DEMO_JOURNALS, JOURNAL_CATEGORY_META as categoryMeta } from '@/lib/demoJournals';
 import { useSharedHabits } from '@/lib/habitsStore';
+import { enqueueOfflineAction, isNavigatorOffline, isNetworkError } from '@/lib/offlineSync';
 
 export default function JournalDetailPage() {
   const params = useParams();
@@ -58,6 +59,11 @@ export default function JournalDetailPage() {
       const res = await fetch(`/api/journals/${journalId}/read`, {
         method: 'POST',
       });
+      if (!res.ok) {
+        const err = new Error(`HTTP_${res.status}`) as Error & { status?: number };
+        err.status = res.status;
+        throw err;
+      }
       const json = await res.json();
       return json?.data ?? json;
     },
@@ -70,6 +76,16 @@ export default function JournalDetailPage() {
           showSuccessToast('+5 XP earned for reading today\'s journal!', 'Daily Reading Reward');
         }
         queryClient.invalidateQueries({ queryKey: ['user-profile'] });
+      }
+    },
+    onError: (err) => {
+      if (isNetworkError(err)) {
+        const awarded = claimDailyJournalReadXp();
+        if (awarded) {
+          setEarnedXpNow(true);
+          showSuccessToast('+5 XP earned for reading today\'s journal!', 'Daily Reading Reward');
+        }
+        enqueueOfflineAction({ type: 'READ_JOURNAL', journalId });
       }
     },
   });
@@ -85,16 +101,29 @@ export default function JournalDetailPage() {
       if (awarded) {
         setEarnedXpNow(true);
         showSuccessToast('+5 XP earned for reading today\'s journal!', 'Daily Reading Reward');
-        api.me
-          .addXp({ amount: 5, action: 'READ_JOURNAL' })
-          .then(() => {
-            queryClient.invalidateQueries({ queryKey: ['user-profile'] });
-            queryClient.invalidateQueries({ queryKey: ['journal-read-status'] });
-          })
-          .catch(() => {
-            // Keep local XP award if offline/unauthenticated
-          });
+        if (isNavigatorOffline()) {
+          enqueueOfflineAction({ type: 'ADD_XP', amount: 5, action: 'READ_JOURNAL' });
+        } else {
+          api.me
+            .addXp({ amount: 5, action: 'READ_JOURNAL' })
+            .then(() => {
+              queryClient.invalidateQueries({ queryKey: ['user-profile'] });
+              queryClient.invalidateQueries({ queryKey: ['journal-read-status'] });
+            })
+            .catch((err) => {
+              if (isNetworkError(err)) {
+                enqueueOfflineAction({ type: 'ADD_XP', amount: 5, action: 'READ_JOURNAL' });
+              }
+            });
+        }
       }
+    } else if (isNavigatorOffline()) {
+      const awarded = claimDailyJournalReadXp();
+      if (awarded) {
+        setEarnedXpNow(true);
+        showSuccessToast('+5 XP earned for reading today\'s journal!', 'Daily Reading Reward');
+      }
+      enqueueOfflineAction({ type: 'READ_JOURNAL', journalId });
     } else {
       markAsRead();
     }
@@ -208,8 +237,8 @@ export default function JournalDetailPage() {
                       (displayJournal.title.includes('Fitness Journey')
                         ? '/images/fitness-journey.png'
                         : displayJournal.title.includes('Small Changes')
-                        ? '/images/small-changes.png'
-                        : '/images/finding-balance.png')
+                          ? '/images/small-changes.png'
+                          : '/images/finding-balance.png')
                     }
                     alt={displayJournal.title}
                     className="w-full h-full object-contain"

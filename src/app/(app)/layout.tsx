@@ -1,12 +1,17 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { TopBar } from '@/components/layout/TopBar';
-import { useSharedHabits } from '@/lib/habitsStore';
+import {
+  computeEffectiveFreezesRemaining,
+  ensureStoreReadyForUser,
+  levelFromXp,
+  useSharedHabits,
+} from '@/lib/habitsStore';
 
 export default function AppLayout({
   children,
@@ -26,7 +31,12 @@ export default function AppLayout({
   const isHideTopBar = isRestorePage || isAnalyticsPage || isAiPage || isGroupsPage || isJournalsPage || isLeaderboardPage || isSettingsPage;
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const { xp: sharedXp, level: sharedLevel } = useSharedHabits();
+  const {
+    xp: sharedXp,
+    level: sharedLevel,
+    localFreezesUsed,
+    isLoaded: isSharedLoaded,
+  } = useSharedHabits();
 
   const { data: userProfile } = useQuery({
     queryKey: ['user-profile'],
@@ -41,12 +51,35 @@ export default function AppLayout({
     staleTime: 60 * 1000,
   });
 
+  useEffect(() => {
+    if (userProfile?.id) {
+      ensureStoreReadyForUser({
+        id: userProfile.id,
+        xp: userProfile.xp,
+      });
+    }
+  }, [userProfile?.id, userProfile?.xp]);
+
+  const effectiveXp = userProfile
+    ? isSharedLoaded
+      ? sharedXp
+      : (userProfile.xp ?? 0)
+    : isSharedLoaded
+      ? sharedXp
+      : 0;
+  const effectiveLevel = userProfile
+    ? Math.max(userProfile.level ?? 1, levelFromXp(effectiveXp))
+    : Math.max(1, sharedLevel);
+
   const currentUser = {
-    name: userProfile?.name || 'Riya Jayaswal',
-    level: sharedLevel || userProfile?.level || 4,
-    xp: sharedXp || userProfile?.xp || 450,
-    image: '/images/avatar-riya.jpg',
-    freezesRemaining: userProfile?.freezesRemaining ?? 2,
+    name: userProfile?.name || 'StreakKeeper User',
+    level: effectiveLevel,
+    xp: effectiveXp,
+    image: userProfile?.image || '/images/avatar-riya.jpg',
+    freezesRemaining: computeEffectiveFreezesRemaining(
+      userProfile?.freezesRemaining,
+      localFreezesUsed
+    ),
   };
 
   return (

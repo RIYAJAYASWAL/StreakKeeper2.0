@@ -17,6 +17,7 @@ import {
   LogOut,
 } from 'lucide-react';
 import { Avatar } from '@/components/ui/Avatar';
+import { clearActiveStoreUser } from '@/lib/habitsStore';
 
 export interface NavItem {
   label: string;
@@ -251,6 +252,7 @@ export function Sidebar({ isOpen = false, onClose, user }: SidebarProps) {
                 title="Log out"
                 className="p-1.5 text-slate-400 hover:text-white hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
                 onClick={() => {
+                  clearActiveStoreUser();
                   window.location.href = '/api/auth/signout';
                 }}
               >

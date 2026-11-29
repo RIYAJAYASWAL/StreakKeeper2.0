@@ -17,7 +17,15 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, HabitItem } from '@/lib/api';
 import { useToast } from '@/components/ui/Toast';
 import { Skeleton } from '@/components/ui/Skeleton';
-import { useSharedHabits, syncHabitCompletionWithServer } from '@/lib/habitsStore';
+import {
+  useSharedHabits,
+  syncHabitCompletionWithServer,
+  computeDashboardMaxStreak,
+  computeEffectiveFreezesRemaining,
+  computeFreezesUsedThisMonth,
+  ensureStoreReadyForUser,
+  levelFromXp,
+} from '@/lib/habitsStore';
 
 // Level title mapping
 const LEVEL_TITLES: Record<number, string> = {
@@ -174,14 +182,23 @@ export default function HomePage() {
     maxStreak: sharedMaxStreak,
     xp: sharedXp,
     level: sharedLevel,
+    localFreezesUsed,
+    isLoaded: isSharedLoaded,
   } = useSharedHabits();
 
-  // Merge server-fetched habits into the shared store without removing existing habits
+  // Bind store to the authenticated user and merge server habits without overwriting 0 state
   useEffect(() => {
+    if (userProfile?.id) {
+      ensureStoreReadyForUser({
+        id: userProfile.id,
+        xp: userProfile.xp,
+        hasServerHabits: Array.isArray(habitsData) && habitsData.length > 0,
+      });
+    }
     if (Array.isArray(habitsData)) {
       syncServerHabits(habitsData);
     }
-  }, [habitsData, syncServerHabits]);
+  }, [userProfile?.id, userProfile?.xp, habitsData, syncServerHabits]);
 
   // Helper to check if a habit has restorable missed days
   const isHabitRestorable = (status: any, habitId: string): boolean => {
@@ -206,11 +223,19 @@ export default function HomePage() {
   }, [sharedHabits, freezeStatus]);
 
   // Derived user values
-  const userName = userProfile?.name ? userProfile.name.split(' ')[0] : 'Riya';
+  const userName = userProfile?.name ? userProfile.name.split(' ')[0] : 'there';
   const userTimezone = userProfile?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const userLevel = sharedLevel || userProfile?.level || 4;
-  const userXp = typeof sharedXp === 'number' ? sharedXp : (userProfile?.xp ?? 450);
-  const levelTitle = LEVEL_TITLES[userLevel] || 'Habit Champion';
+  const userXp = userProfile
+    ? isSharedLoaded
+      ? sharedXp
+      : (userProfile.xp ?? 0)
+    : isSharedLoaded
+      ? sharedXp
+      : 0;
+  const userLevel = userProfile
+    ? Math.max(userProfile.level ?? 1, levelFromXp(userXp))
+    : Math.max(1, sharedLevel);
+  const levelTitle = LEVEL_TITLES[userLevel] || 'Habit Starter';
 
   // Greeting by user local time
   const greeting = useMemo(() => {
@@ -257,29 +282,29 @@ export default function HomePage() {
   }, [userTimezone]);
 
   // Derived summary numbers
-  const maxDayStreak = useMemo(() => {
-    if (habitsData && habitsData.length > 0) {
-      const streaks = habitsData.map((h) => h.streak?.current ?? 0);
-      const max = Math.max(...streaks);
-      return max > 0 ? max : sharedMaxStreak;
-    }
-    return sharedMaxStreak;
-  }, [habitsData, sharedMaxStreak]);
+  const maxDayStreak = useMemo(
+    () => computeDashboardMaxStreak(habitsData, sharedMaxStreak),
+    [habitsData, sharedMaxStreak]
+  );
 
   const completedToday = sharedCompletedToday;
 
-  // Streak Freezes used (max 3 standard - remaining)
+  // Streak Freezes used this month (3 monthly allowance minus effective remaining)
   const freezesUsed = useMemo(() => {
-    if (userProfile && typeof userProfile.freezesRemaining === 'number') {
-      return Math.max(0, 3 - userProfile.freezesRemaining);
-    }
-    if (freezeStatus && typeof freezeStatus.freezesRemaining === 'number') {
-      return Math.max(0, 3 - freezeStatus.freezesRemaining);
-    }
-    return 2;
-  }, [userProfile, freezeStatus]);
+    const serverRemaining =
+      typeof userProfile?.freezesRemaining === 'number'
+        ? userProfile.freezesRemaining
+        : typeof freezeStatus?.freezesRemaining === 'number'
+          ? freezeStatus.freezesRemaining
+          : null;
+    const effectiveRemaining = computeEffectiveFreezesRemaining(
+      serverRemaining,
+      localFreezesUsed
+    );
+    return computeFreezesUsedThisMonth(effectiveRemaining);
+  }, [userProfile, freezeStatus, localFreezesUsed]);
 
-  // Trigger points computation (from API or reference defaults)
+  // Trigger points computation (show empty state for new accounts with 0 habits)
   const triggerTiles = useMemo(() => {
     if (triggersData && triggersData.length >= 3) {
       return triggersData.slice(0, 3).map((t, idx) => {
@@ -293,17 +318,23 @@ export default function HomePage() {
       });
     }
 
+    if (userProfile && displayHabits.length === 0) {
+      return [];
+    }
+
     return [
       { id: 'sleep', label: 'Sleep', level: 'High', iconType: 'sleep' },
       { id: 'screen', label: 'Screen Time', level: 'Medium', iconType: 'screen' },
       { id: 'stress', label: 'Stress', level: 'Medium', iconType: 'stress' },
     ];
-  }, [triggersData]);
+  }, [triggersData, userProfile, displayHabits.length]);
 
   // AI Insight text
   const aiInsightText =
     aiInsightData?.content ||
-    "You've been consistent with your reading habit! Try adding short bursts of meditation in the evening to improve your sleep.";
+    (userProfile && displayHabits.length === 0
+      ? 'Welcome to StreakKeeper! Create your first habit and complete today’s check-in to earn your first +10 XP.'
+      : "You've been consistent with your reading habit! Try adding short bursts of meditation in the evening to improve your sleep.");
 
   // Direct toggle on checkbox or Mark Done button click
   const handleToggleHabit = async (habitId: string) => {
@@ -496,6 +527,20 @@ export default function HomePage() {
                       <Skeleton className="h-3.5 w-7 rounded-md" />
                     </div>
                   ))
+                ) : displayHabits.length === 0 ? (
+                  <div className="py-12 text-center space-y-2.5">
+                    <p className="text-sm font-bold text-navy-900">No habits yet</p>
+                    <p className="text-xs text-slate-600 max-w-xs mx-auto">
+                      Add your first habit to start building streaks and earning XP.
+                    </p>
+                    <Link
+                      href="/habits"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-navy-900 text-white text-xs font-bold hover:bg-navy-800 transition-colors"
+                    >
+                      <span>Create Habit</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </Link>
+                  </div>
                 ) : (
                   displayHabits.map((habit) => {
                     const hasProgress = habit.targetCount > 1;
@@ -627,6 +672,10 @@ export default function HomePage() {
                       <Skeleton className="h-3 w-10 rounded-md" />
                     </div>
                   ))
+                ) : triggerTiles.length === 0 ? (
+                  <div className="col-span-3 py-6 text-center text-xs font-medium text-slate-600">
+                    Log habits or restore a missed day to discover your trigger points.
+                  </div>
                 ) : (
                   triggerTiles.map((tile) => {
                     const isSleep = tile.iconType === 'sleep';

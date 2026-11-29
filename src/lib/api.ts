@@ -74,6 +74,17 @@ export type HabitCategory =
 
 export type FrequencyType = 'DAILY' | 'WEEKLY' | 'CUSTOM';
 
+export interface CreateHabitPayload {
+  name: string;
+  category: HabitCategory;
+  description?: string;
+  frequencyType?: FrequencyType;
+  targetPerPeriod?: number;
+  daysOfWeek?: number[];
+  intervalDays?: number;
+  startDate?: string;
+}
+
 export interface HabitStreak {
   current: number;
   longest: number;
@@ -205,16 +216,7 @@ export const api = {
   // Habits
   habits: {
     list: () => request<{ habits: HabitItem[] }>('/api/habits'),
-    create: (data: {
-      name: string;
-      category: HabitCategory;
-      description?: string;
-      frequencyType?: FrequencyType;
-      targetPerPeriod?: number;
-      daysOfWeek?: number[];
-      intervalDays?: number;
-      startDate?: string;
-    }) =>
+    create: (data: CreateHabitPayload) =>
       request<{ habit: HabitItem }>('/api/habits', {
         method: 'POST',
         body: JSON.stringify(data),
@@ -242,6 +244,13 @@ export const api = {
         method: 'POST',
         body: JSON.stringify(data ?? {}),
       }),
+    revert: (habitId: string) =>
+      request<{ reverted: boolean; streak: HabitStreak; xp: number }>(
+        `/api/habits/${habitId}/checkins`,
+        {
+          method: 'DELETE',
+        }
+      ),
     list: (habitId: string, params: { from: string; to: string }) =>
       request<{ checkIns: CheckInItem[] }>(
         `/api/habits/${habitId}/checkins?from=${params.from}&to=${params.to}`

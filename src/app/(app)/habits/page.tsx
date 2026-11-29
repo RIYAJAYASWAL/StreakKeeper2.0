@@ -28,7 +28,16 @@ import { Textarea } from '@/components/ui/Textarea';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { useToast } from '@/components/ui/Toast';
 import { getCategoryConfig } from '@/components/habits';
-import { useSharedHabits, computeWeeklyDots, syncHabitCompletionWithServer } from '@/lib/habitsStore';
+import {
+  useSharedHabits,
+  computeWeeklyDots,
+  ensureStoreReadyForUser,
+  getCurrentWeekRange,
+  getTodayDateStr,
+  getTodayDotIndex,
+  syncHabitCompletionWithServer,
+} from '@/lib/habitsStore';
+import { enqueueOfflineAction, isNavigatorOffline, isNetworkError } from '@/lib/offlineSync';
 
 // Fallback demo habits matching the current week and active streaks
 const DEFAULT_DEMO_HABITS: Array<HabitItem & { subtitle: string; streakDays: number; dots: ('COMPLETED' | 'FROZEN' | 'NONE')[] }> = [
@@ -110,9 +119,11 @@ export default function HabitsPage() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const {
     habits: sharedHabits,
+    frozenDates,
     isLoaded: isSharedLoaded,
     toggleHabit: toggleSharedHabit,
     addServerHabit,
+    addLocalHabit,
     syncServerHabits,
   } = useSharedHabits();
 
@@ -135,11 +146,24 @@ export default function HabitsPage() {
     customMode: 'DAYS' as 'DAYS' | 'INTERVAL',
     daysOfWeek: [1, 2, 3, 4, 5] as number[], // default Mon-Fri
     intervalDays: 2,
-    startDate: new Date().toISOString().slice(0, 10),
+    startDate: getTodayDateStr(),
     description: '',
   });
 
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
+
+  // 0. User profile query so local storage is scoped before syncing habits
+  const { data: userProfile } = useQuery({
+    queryKey: ['user-profile'],
+    queryFn: async () => {
+      try {
+        const res = await api.me.get();
+        return res.user;
+      } catch {
+        return null;
+      }
+    },
+  });
 
   // 1. Fetch habits list
   const { data: serverHabits, isLoading: isServerLoading } = useQuery({
@@ -154,41 +178,24 @@ export default function HabitsPage() {
     },
   });
 
-  // Merge server habits with existing shared habits so neither disappears
+  // Scope store to user and merge server habits without overwriting new-account 0 state
   useEffect(() => {
+    if (userProfile?.id) {
+      ensureStoreReadyForUser({
+        id: userProfile.id,
+        xp: userProfile.xp,
+        hasServerHabits: Array.isArray(serverHabits) && serverHabits.length > 0,
+      });
+    }
     if (Array.isArray(serverHabits)) {
       syncServerHabits(serverHabits);
     }
-  }, [serverHabits, syncServerHabits]);
+  }, [userProfile?.id, userProfile?.xp, serverHabits, syncServerHabits]);
 
   const isLoading = isServerLoading && !isSharedLoaded;
 
-  // Calculate current week date range (Mon - Sun)
-  const currentWeekRange = useMemo(() => {
-    const now = new Date();
-    const day = now.getDay(); // 0 is Sun, 1 is Mon...
-    const diffToMon = day === 0 ? -6 : 1 - day;
-    const monday = new Date(now);
-    monday.setDate(now.getDate() + diffToMon);
-    monday.setHours(0, 0, 0, 0);
-
-    const sunday = new Date(monday);
-    sunday.setDate(monday.getDate() + 6);
-    sunday.setHours(23, 59, 59, 999);
-
-    const dates: string[] = [];
-    for (let i = 0; i < 7; i++) {
-      const d = new Date(monday);
-      d.setDate(monday.getDate() + i);
-      dates.push(d.toISOString().slice(0, 10));
-    }
-
-    return {
-      from: monday.toISOString().slice(0, 10),
-      to: sunday.toISOString().slice(0, 10),
-      dates,
-    };
-  }, []);
+  // Calculate current week date range (Mon - Sun) in local calendar dates
+  const currentWeekRange = useMemo(() => getCurrentWeekRange(), []);
 
   // Filtered habits list (always preserves existing habits alongside newly created server habits)
   const displayedHabits = useMemo(() => {
@@ -253,14 +260,34 @@ export default function HabitsPage() {
         }
       }
 
-      return api.habits.create(payload);
+      if (isNavigatorOffline()) {
+        const localHabit = addLocalHabit(payload);
+        enqueueOfflineAction({ type: 'CREATE_HABIT', tempId: localHabit.id, payload });
+        return { habit: localHabit, offline: true };
+      }
+
+      try {
+        const res = await api.habits.create(payload);
+        return { habit: res.habit, offline: false };
+      } catch (err) {
+        if (isNetworkError(err)) {
+          const localHabit = addLocalHabit(payload);
+          enqueueOfflineAction({ type: 'CREATE_HABIT', tempId: localHabit.id, payload });
+          return { habit: localHabit, offline: true };
+        }
+        throw err;
+      }
     },
     onSuccess: (data) => {
-      if (data?.habit) {
-        addServerHabit(data.habit);
+      if (data?.offline) {
+        showSuccessToast('Habit saved offline — will sync when online', data.habit?.name);
+      } else {
+        if (data?.habit) {
+          addServerHabit(data.habit as HabitItem);
+        }
+        showSuccessToast('Habit created successfully!', data.habit?.name);
+        queryClient.invalidateQueries({ queryKey: ['habits'] });
       }
-      showSuccessToast('Habit created successfully!', data.habit?.name);
-      queryClient.invalidateQueries({ queryKey: ['habits'] });
       setIsAddModalOpen(false);
       // Reset form
       setFormData({
@@ -271,7 +298,7 @@ export default function HabitsPage() {
         customMode: 'DAYS',
         daysOfWeek: [1, 2, 3, 4, 5],
         intervalDays: 2,
-        startDate: new Date().toISOString().slice(0, 10),
+        startDate: getTodayDateStr(),
         description: '',
       });
       setFormErrors({});
@@ -393,6 +420,7 @@ export default function HabitsPage() {
             <HabitCardItem
               key={habit.id}
               habit={habit}
+              frozenEntries={frozenDates[habit.id]}
               weekRange={currentWeekRange}
               onToggleComplete={() => handleToggleHabit(habit)}
               onClick={() => router.push(`/habits/${habit.id}`)}
@@ -604,12 +632,13 @@ export default function HabitsPage() {
 // Individual Habit Card Item with 7-Day Dots
 interface HabitCardItemProps {
   habit: any;
+  frozenEntries?: Array<{ date: string; reason: string; note: string }>;
   weekRange: { from: string; to: string; dates: string[] };
   onToggleComplete: () => void;
   onClick: () => void;
 }
 
-function HabitCardItem({ habit, weekRange, onToggleComplete, onClick }: HabitCardItemProps) {
+function HabitCardItem({ habit, frozenEntries, weekRange, onToggleComplete, onClick }: HabitCardItemProps) {
   const config = getCategoryConfig(habit.category);
 
   // Fetch checkins for this habit for the current week if real habit
@@ -634,6 +663,9 @@ function HabitCardItem({ habit, weekRange, onToggleComplete, onClick }: HabitCar
 
   // Calculate the 7 dots status: COMPLETED, FROZEN, or NONE
   const dots = useMemo(() => {
+    const todayIdx = getTodayDotIndex();
+    const frozenDateSet = new Set((frozenEntries || []).map((f) => f.date));
+
     if (!isDemo && checkInsData && checkInsData.length > 0) {
       const checkInsMap = new Map<string, string>();
       checkInsData.forEach((c) => {
@@ -641,23 +673,34 @@ function HabitCardItem({ habit, weekRange, onToggleComplete, onClick }: HabitCar
         if (dateStr) checkInsMap.set(dateStr, c.status);
       });
 
-      return weekRange.dates.map((dateStr) => {
+      return weekRange.dates.map((dateStr, idx) => {
+        // Future days in the current week cannot be completed yet
+        if (idx > todayIdx) return 'NONE';
+
         const status = checkInsMap.get(dateStr);
+        if (status === 'FROZEN' || frozenDateSet.has(dateStr)) return 'FROZEN';
+        if (idx === todayIdx && typeof habit.isCompleted === 'boolean') {
+          return habit.isCompleted ? 'COMPLETED' : 'NONE';
+        }
         if (status === 'COMPLETED') return 'COMPLETED';
-        if (status === 'FROZEN') return 'FROZEN';
         return 'NONE';
       });
     }
 
-    if (habit.dots && Array.isArray(habit.dots)) {
-      return habit.dots;
-    }
+    const baseDots =
+      habit.dots && Array.isArray(habit.dots)
+        ? [...habit.dots]
+        : computeWeeklyDots(
+            habit.isCompleted ?? false,
+            habit.streak?.current ?? habit.streakDays ?? 0
+          );
 
-    return computeWeeklyDots(
-      habit.isCompleted ?? false,
-      habit.streak?.current ?? habit.streakDays ?? 0
-    );
-  }, [habit.dots, habit.isCompleted, habit.streak, habit.streakDays, isDemo, checkInsData, weekRange.dates]);
+    return weekRange.dates.map((dateStr, idx) => {
+      if (idx > todayIdx) return 'NONE';
+      if (frozenDateSet.has(dateStr)) return 'FROZEN';
+      return baseDots[idx] ?? 'NONE';
+    });
+  }, [habit.dots, habit.isCompleted, habit.streak, habit.streakDays, isDemo, checkInsData, weekRange.dates, frozenEntries]);
 
   const streakCount = habit.streakDays ?? habit.streak?.current ?? 0;
   const subtitle =
@@ -705,13 +748,16 @@ function HabitCardItem({ habit, weekRange, onToggleComplete, onClick }: HabitCar
                   {dayLabel}
                 </span>
                 <span
-                  className={`w-2.5 h-2.5 rounded-full transition-colors ${dotStatus === 'COMPLETED'
+                  className={`w-3 h-3 rounded-full flex items-center justify-center transition-colors ${dotStatus === 'COMPLETED'
                     ? 'bg-[#10B981] ring-2 ring-emerald-100'
                     : dotStatus === 'FROZEN'
-                      ? 'bg-[#3B82F6] ring-2 ring-blue-100'
+                      ? 'bg-[#50B8AC] ring-2 ring-teal-100 text-white'
                       : 'bg-slate-200'
                     }`}
-                />
+                  title={dotStatus === 'FROZEN' ? 'Streak frozen / restored' : undefined}
+                >
+                  {dotStatus === 'FROZEN' && <Snowflake className="w-2 h-2 stroke-[2.5]" />}
+                </span>
               </div>
             );
           })}

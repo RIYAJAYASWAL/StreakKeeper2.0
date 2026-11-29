@@ -30,6 +30,8 @@ export interface HeatmapDay {
   isLargeBlock?: boolean;
 }
 
+import type { FrozenDayEntry } from '@/lib/habitsStore';
+
 export interface HistoryHeatmapProps {
   days?: HeatmapDay[];
   habitId?: string;
@@ -41,6 +43,7 @@ export interface HistoryHeatmapProps {
   isLoading?: boolean;
   onToggleToday?: () => void;
   isCompletedToday?: boolean;
+  frozenEntries?: FrozenDayEntry[];
 }
 
 // Preset Freeze Reasons & Badges
@@ -106,42 +109,232 @@ const FREEZE_REASON_META: Record<
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-// Generate dummy heatmap data matching the reference mockup layout and habit streak metrics
+const ROW_GROUPS_CONFIG = [
+  { label: 'Sun', rowCount: 3 },
+  { label: 'Tue', rowCount: 3 },
+  { label: 'Thu', rowCount: 3 },
+  { label: 'Fri', rowCount: 3 },
+  { label: 'Sat', rowCount: 2 },
+];
+
+export function formatLocalYmd(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Overlay restored streak-freeze entries so restored days render with the Frozen
+ * Snowflake cell in the heatmap immediately.
+ */
+export function applyFrozenEntriesToHeatmapDays(
+  days: HeatmapDay[],
+  frozenEntries?: FrozenDayEntry[]
+): HeatmapDay[] {
+  if (!frozenEntries || frozenEntries.length === 0) {
+    return days;
+  }
+
+  const frozenByDate = new Map(frozenEntries.map((f) => [f.date, f]));
+  const seen = new Set<string>();
+
+  const updated = days.map((d) => {
+    const entry = frozenByDate.get(d.date);
+    if (!entry) return d;
+    seen.add(d.date);
+    return {
+      ...d,
+      status: 'frozen' as HeatmapStatus,
+      freezeReason: entry.reason,
+      freezeNote: entry.note,
+    };
+  });
+
+  for (const entry of frozenEntries) {
+    if (!seen.has(entry.date)) {
+      updated.push({
+        date: entry.date,
+        status: 'frozen',
+        freezeReason: entry.reason,
+        freezeNote: entry.note,
+      });
+    }
+  }
+
+  return updated;
+}
+
+/**
+ * Overlay today's live completion toggle onto heatmap days so marking a habit
+ * complete/incomplete updates the heatmap simultaneously without waiting for refetch.
+ */
+export function applyTodayCompletionToHeatmapDays(
+  days: HeatmapDay[],
+  todayStr: string,
+  isCompletedToday?: boolean
+): HeatmapDay[] {
+  if (typeof isCompletedToday !== 'boolean') {
+    return days;
+  }
+
+  let foundToday = false;
+  const updated = days.map((d) => {
+    if (d.date !== todayStr) return d;
+    foundToday = true;
+
+    if (isCompletedToday) {
+      return {
+        ...d,
+        status: 'kept' as HeatmapStatus,
+        note: 'Completed today! +10 XP',
+      };
+    }
+
+    if (d.status === 'frozen') {
+      return d;
+    }
+
+    return {
+      ...d,
+      status: 'not_scheduled' as HeatmapStatus,
+      note: 'Scheduled for today. Check in to earn +10 XP!',
+    };
+  });
+
+  if (!foundToday && isCompletedToday) {
+    updated.push({
+      date: todayStr,
+      status: 'kept',
+      note: 'Completed today! +10 XP',
+    });
+  }
+
+  return updated;
+}
+
+function deterministicDayHash(date: Date, seedString: string): number {
+  let seed = 2166136261;
+  for (let i = 0; i < seedString.length; i++) {
+    seed ^= seedString.charCodeAt(i);
+    seed = Math.imul(seed, 16777619);
+  }
+  const key =
+    date.getFullYear() * 372 + (date.getMonth() + 1) * 31 + date.getDate();
+  const mixed = Math.imul(seed ^ key, 2654435761) >>> 0;
+  return mixed % 100;
+}
+
+/**
+ * Compute { current, longest } streaks directly from HeatmapDay[] so tests
+ * and UI stay strictly aligned with displayed tiles.
+ */
+export function computeStreaksFromHeatmapDays(
+  days: HeatmapDay[],
+  todayStr: string
+): { current: number; longest: number } {
+  const sorted = [...days]
+    .filter((d) => isValidHeatmapYmd(d.date) && d.date <= todayStr)
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  let longest = 0;
+  let running = 0;
+  for (const d of sorted) {
+    if (d.status === 'kept' || d.status === 'frozen') {
+      running += 1;
+      if (running > longest) longest = running;
+    } else if (d.status === 'missed') {
+      running = 0;
+    } else if (d.date < todayStr) {
+      running = 0;
+    }
+  }
+
+  let current = 0;
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const d = sorted[i];
+    if (d.date === todayStr && d.status === 'not_scheduled') {
+      continue;
+    }
+    if (d.status === 'kept' || d.status === 'frozen') {
+      current += 1;
+    } else {
+      break;
+    }
+  }
+
+  return { current, longest };
+}
+
+// Generate heatmap data strictly synced with the habit's currentStreak and longestStreak
 export function generateMockHeatmapData(
   weeksCount: number = 52,
   scheduledDaysOfWeek?: number[],
   seedString: string = 'habit',
   currentStreak: number = 7,
   longestStreak: number = 14,
-  startDateStr: string = '2026-06-01'
+  startDateStr: string = '2026-06-01',
+  isCompletedToday: boolean = true
 ): HeatmapDay[] {
   const result: HeatmapDay[] = [];
   const now = new Date();
   now.setHours(0, 0, 0, 0);
-  const todayStr = now.toISOString().slice(0, 10);
+  const todayStr = formatLocalYmd(now);
 
   const startOfYear = new Date(now.getFullYear(), 0, 1);
   const endOfYear = new Date(now.getFullYear(), 11, 31);
 
-  // Best streak window in September (Sep 4 to Sep 17 for 14 days)
-  const bestDays = Math.max(1, longestStreak);
-  const bestStart = new Date(now.getFullYear(), 8, 4);
-  const bestEnd = new Date(bestStart);
-  bestEnd.setDate(bestStart.getDate() + bestDays - 1);
-  const bestStartStr = bestStart.toISOString().slice(0, 10);
-  const bestEndStr = bestEnd.toISOString().slice(0, 10);
+  const curDays = Math.max(0, Math.floor(currentStreak));
+  const bestDays = Math.max(curDays, Math.floor(longestStreak));
 
-  // Current streak window leading up to today
-  const curDays = Math.max(0, currentStreak);
-  const curStart = new Date(now);
-  curStart.setDate(now.getDate() - curDays + 1);
-  const curStartStr = curStart.toISOString().slice(0, 10);
+  // Anchor current streak ending today (if completed) or yesterday (if pending today)
+  const curEnd = new Date(now);
+  if (!isCompletedToday) {
+    curEnd.setDate(curEnd.getDate() - 1);
+  }
+  const curStart = new Date(curEnd);
+  curStart.setDate(curEnd.getDate() - curDays + 1);
+  const curEndStr = formatLocalYmd(curEnd);
+  const curStartStr = formatLocalYmd(curStart);
+
+  // Place personal best streak cleanly before current streak gap (e.g. Sep 4+) when bestDays > curDays
+  let bestStartStr = '';
+  let bestEndStr = '';
+  if (bestDays > curDays) {
+    const candidateBestStart = new Date(now.getFullYear(), 8, 4);
+    const maxAllowedEnd = new Date(curStart);
+    maxAllowedEnd.setDate(curStart.getDate() - 3);
+    const earliestStart = startDateStr
+      ? new Date(Number(startDateStr.slice(0, 4)), Number(startDateStr.slice(5, 7)) - 1, Number(startDateStr.slice(8, 10)))
+      : new Date(now.getFullYear(), 5, 1);
+
+    let chosenBestStart = candidateBestStart;
+    const candidateBestEnd = new Date(chosenBestStart);
+    candidateBestEnd.setDate(chosenBestStart.getDate() + bestDays - 1);
+
+    if (candidateBestEnd > maxAllowedEnd) {
+      chosenBestStart = new Date(maxAllowedEnd);
+      chosenBestStart.setDate(maxAllowedEnd.getDate() - bestDays + 1);
+    }
+
+    if (chosenBestStart >= earliestStart && chosenBestStart <= maxAllowedEnd) {
+      const chosenBestEnd = new Date(chosenBestStart);
+      chosenBestEnd.setDate(chosenBestStart.getDate() + bestDays - 1);
+      bestStartStr = formatLocalYmd(chosenBestStart);
+      bestEndStr = formatLocalYmd(chosenBestEnd);
+    }
+  }
+
+  // Cap background streaks strictly below bestDays so the heatmap matches Current & Best stats
+  const maxBackgroundRun = Math.max(1, Math.min(3, Math.max(1, bestDays - 1)));
+  let backgroundRun = 0;
 
   for (let d = new Date(startOfYear); d <= endOfYear; d.setDate(d.getDate() + 1)) {
-    const dateStr = d.toISOString().slice(0, 10);
+    const dateStr = formatLocalYmd(d);
 
     // 1. Future dates
     if (d > now) {
+      backgroundRun = 0;
       result.push({
         date: dateStr,
         status: 'not_scheduled',
@@ -150,18 +343,31 @@ export function generateMockHeatmapData(
       continue;
     }
 
-    // 2. Before habit start date (Jan - May)
-    if (startDateStr && dateStr < startDateStr) {
+    // 2. Today when not completed yet
+    if (dateStr === todayStr && !isCompletedToday) {
+      backgroundRun = 0;
       result.push({
         date: dateStr,
         status: 'not_scheduled',
-        note: 'Habit not started yet (started June 1, 2026).',
+        note: 'Scheduled for today. Check in to earn +10 XP!',
       });
       continue;
     }
 
-    // 3. Current active streak window ending today
-    if (curDays > 0 && dateStr >= curStartStr && dateStr <= todayStr) {
+    // 3. Before habit start date (e.g. Jan - May)
+    if (startDateStr && dateStr < startDateStr) {
+      backgroundRun = 0;
+      result.push({
+        date: dateStr,
+        status: 'not_scheduled',
+        note: `Habit not started yet (started ${startDateStr}).`,
+      });
+      continue;
+    }
+
+    // 4. Current active streak window
+    if (curDays > 0 && dateStr >= curStartStr && dateStr <= curEndStr) {
+      backgroundRun = 0;
       result.push({
         date: dateStr,
         status: 'kept',
@@ -170,9 +376,10 @@ export function generateMockHeatmapData(
       continue;
     }
 
-    // 4. Days immediately preceding the current streak (missed days that reset previous streak)
+    // 5. Gap immediately preceding current streak so currentStreak never over-counts
     const daysBeforeCur = Math.round((curStart.getTime() - d.getTime()) / (1000 * 60 * 60 * 24));
     if (daysBeforeCur >= 1 && daysBeforeCur <= 2) {
+      backgroundRun = 0;
       result.push({
         date: dateStr,
         status: 'missed',
@@ -181,53 +388,63 @@ export function generateMockHeatmapData(
       continue;
     }
 
-    // 5. Personal Best streak window in September (Sep 4 to Sep 17 = 14 days)
-    if (dateStr >= bestStartStr && dateStr <= bestEndStr) {
+    // 6. Personal Best streak window (exact length = bestDays)
+    if (bestStartStr && dateStr >= bestStartStr && dateStr <= bestEndStr) {
+      backgroundRun = 0;
       result.push({
         date: dateStr,
         status: 'kept',
-        note: `Part of personal best ${longestStreak}-day streak!`,
+        note: `Part of personal best ${bestDays}-day streak!`,
       });
       continue;
     }
 
-    const daysBeforeBest = Math.round((bestStart.getTime() - d.getTime()) / (1000 * 60 * 60 * 24));
-    const daysAfterBest = Math.round((d.getTime() - bestEnd.getTime()) / (1000 * 60 * 60 * 24));
-    if (daysBeforeBest === 1 || daysAfterBest === 1) {
-      result.push({
-        date: dateStr,
-        status: 'missed',
-        note: 'Goal not met. Rest day / streak reset.',
-      });
-      continue;
+    if (bestStartStr) {
+      const bStart = new Date(Number(bestStartStr.slice(0, 4)), Number(bestStartStr.slice(5, 7)) - 1, Number(bestStartStr.slice(8, 10)));
+      const bEnd = new Date(Number(bestEndStr.slice(0, 4)), Number(bestEndStr.slice(5, 7)) - 1, Number(bestEndStr.slice(8, 10)));
+      const daysBeforeBest = Math.round((bStart.getTime() - d.getTime()) / (1000 * 60 * 60 * 24));
+      const daysAfterBest = Math.round((d.getTime() - bEnd.getTime()) / (1000 * 60 * 60 * 24));
+      if (daysBeforeBest === 1 || daysAfterBest === 1) {
+        backgroundRun = 0;
+        result.push({
+          date: dateStr,
+          status: 'missed',
+          note: 'Goal not met. Rest day / streak reset.',
+        });
+        continue;
+      }
     }
 
-    // 6. Streak Freeze event in July (July 15)
-    if (d.getMonth() === 6 && d.getDate() === 15) {
+    // 7. Sample Streak Freeze event on July 15 (only if habit started before July 15 and bestDays >= 2)
+    if (d.getMonth() === 6 && d.getDate() === 15 && bestDays >= 2 && backgroundRun < maxBackgroundRun) {
+      backgroundRun += 1;
       result.push({
         date: dateStr,
         status: 'frozen',
         freezeReason: 'Travel',
-        freezeNote: 'Cross-country flight without reading access. Protected by Streak Freeze.',
+        freezeNote: 'Cross-country flight without access. Protected by Streak Freeze.',
       });
       continue;
     }
 
-    // 7. General active cadence (June to early October): 2-3 day runs
-    const hash = (d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate()) % 100;
-    if (hash < 48) {
+    // 8. Realistic cadence (mix of kept, missed, off-schedule) capped below bestDays
+    const hash = deterministicDayHash(d, seedString);
+    if (bestDays > 1 && backgroundRun < maxBackgroundRun && hash < 55) {
+      backgroundRun += 1;
       result.push({
         date: dateStr,
         status: 'kept',
         note: 'Completed scheduled habit session.',
       });
-    } else if (hash < 76) {
+    } else if (hash < 85 || backgroundRun >= maxBackgroundRun) {
+      backgroundRun = 0;
       result.push({
         date: dateStr,
         status: 'missed',
         note: 'Goal not met.',
       });
     } else {
+      backgroundRun = 0;
       result.push({
         date: dateStr,
         status: 'not_scheduled',
@@ -237,6 +454,69 @@ export function generateMockHeatmapData(
   }
 
   return result;
+}
+
+export function isValidHeatmapYmd(dateStr: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const parsed = new Date(y, m - 1, d);
+  return (
+    parsed.getFullYear() === y &&
+    parsed.getMonth() === m - 1 &&
+    parsed.getDate() === d
+  );
+}
+
+export function formatHeatmapDayDate(dateStr: string): string {
+  if (dateStr.startsWith('future-')) {
+    return 'Future Month';
+  }
+  if (!isValidHeatmapYmd(dateStr)) {
+    return 'Not Scheduled';
+  }
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const date = new Date(y, m - 1, d);
+  return date.toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+export function getHeatmapCellDescription(
+  cell: HeatmapDay,
+  todayStr: string
+): { label: string; detail: string } {
+  if (!isValidHeatmapYmd(cell.date)) {
+    if (cell.date.startsWith('future-')) {
+      return { label: 'Future Month', detail: 'Not scheduled yet.' };
+    }
+    return { label: 'Not Scheduled', detail: 'Rest day or off-plan.' };
+  }
+
+  const formatted = formatHeatmapDayDate(cell.date);
+  const label = cell.date === todayStr ? `${formatted} (Today)` : formatted;
+
+  if (cell.status === 'kept') {
+    return { label, detail: 'Completed on time (+10 XP) · Maintained streak' };
+  }
+  if (cell.status === 'frozen') {
+    return {
+      label,
+      detail: cell.freezeReason ? `Streak protected (${cell.freezeReason})` : 'Streak protected',
+    };
+  }
+  if (cell.status === 'missed') {
+    return { label, detail: 'Goal not met' };
+  }
+  if (cell.date === todayStr) {
+    return { label, detail: 'Scheduled for today. Check in to earn +10 XP!' };
+  }
+  if (cell.date > todayStr) {
+    return { label, detail: 'Upcoming date · Not scheduled yet.' };
+  }
+  return { label, detail: cell.note || 'Rest day or off-plan.' };
 }
 
 export function HistoryHeatmap({
@@ -250,18 +530,29 @@ export function HistoryHeatmap({
   isLoading = false,
   onToggleToday,
   isCompletedToday,
+  frozenEntries,
 }: HistoryHeatmapProps) {
   const [selectedDay, setSelectedDay] = useState<HeatmapDay | null>(null);
 
-  // Generate or derive days synced with habit
-  const allDays = useMemo(() => {
-    if (userDays && userDays.length > 0) {
-      return userDays;
-    }
-    return generateMockHeatmapData(52, scheduledDaysOfWeek, habitId || habitName || 'habit', 7, 14, '2026-06-01');
-  }, [userDays, scheduledDaysOfWeek, habitId, habitName]);
+  const todayStr = useMemo(() => formatLocalYmd(new Date()), []);
 
-  const todayStr = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  // Generate or derive days synced with habit and overlay frozen + live today completion state
+  const allDays = useMemo(() => {
+    const baseDays =
+      userDays && userDays.length > 0
+        ? userDays
+        : generateMockHeatmapData(
+            52,
+            scheduledDaysOfWeek,
+            habitId || habitName || 'habit',
+            7,
+            14,
+            '2026-06-01'
+          );
+
+    const withFrozen = applyFrozenEntriesToHeatmapDays(baseDays, frozenEntries);
+    return applyTodayCompletionToHeatmapDays(withFrozen, todayStr, isCompletedToday);
+  }, [userDays, scheduledDaysOfWeek, habitId, habitName, frozenEntries, todayStr, isCompletedToday]);
 
   const todayDay = useMemo(() => {
     return allDays.find((d) => d.date === todayStr);
@@ -271,7 +562,7 @@ export function HistoryHeatmap({
     const now = new Date();
     const thirtyDaysAgo = new Date(now);
     thirtyDaysAgo.setDate(now.getDate() - 30);
-    const cutoffStr = thirtyDaysAgo.toISOString().slice(0, 10);
+    const cutoffStr = formatLocalYmd(thirtyDaysAgo);
 
     const recentDays = allDays.filter(
       (d) => d.date >= cutoffStr && d.date <= todayStr && d.status !== 'not_scheduled'
@@ -295,26 +586,21 @@ export function HistoryHeatmap({
     return Math.round((weightedKept / totalScheduledWeight) * 100);
   }, [allDays, todayStr]);
 
-  const rowGroupsConfig = [
-    { label: 'Sun', rowCount: 3 },
-    { label: 'Tue', rowCount: 3 },
-    { label: 'Thu', rowCount: 3 },
-    { label: 'Fri', rowCount: 3 },
-    { label: 'Sat', rowCount: 2 },
-  ];
-
   const monthBlocks = useMemo(() => {
     const dayMap = new Map<string, HeatmapDay>();
     allDays.forEach((d) => dayMap.set(d.date, d));
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const currentMonthIdx = now.getMonth();
 
     return MONTH_NAMES.map((mName, mIdx) => {
-      // Future months: Nov (10) and Dec (11) are future placeholders
-      const isFuturePlaceholder = mIdx >= 10;
-      const monthNum = mIdx + 1; // 1 = Jan, ..., 10 = Oct, 11 = Nov, 12 = Dec
-      const daysInMonth = new Date(2026, monthNum, 0).getDate();
+      // Only months strictly after the current month are future placeholders
+      const isFuturePlaceholder = mIdx > currentMonthIdx;
+      const monthNum = mIdx + 1; // 1 = Jan, ..., 12 = Dec
+      const daysInMonth = new Date(currentYear, monthNum, 0).getDate();
       let dayOfMonth = 1;
 
-      const groups = rowGroupsConfig.map((grp, gIdx) => {
+      const groups = ROW_GROUPS_CONFIG.map((grp, gIdx) => {
         const isGroup4 = gIdx === 4; // Sat row group
         const rows: HeatmapDay[][] = [];
 
@@ -323,13 +609,7 @@ export function HistoryHeatmap({
           for (let c = 0; c < 3; c++) {
             let day: HeatmapDay;
 
-            if (isFuturePlaceholder && !isGroup4) {
-              day = {
-                date: `future-${mIdx}-${gIdx}-${r}-${c}`,
-                status: 'not_scheduled',
-                isLargeBlock: true,
-              };
-            } else if (isFuturePlaceholder && isGroup4) {
+            if (isFuturePlaceholder) {
               day = {
                 date: `future-${mIdx}-${gIdx}-${r}-${c}`,
                 status: 'not_scheduled',
@@ -337,7 +617,7 @@ export function HistoryHeatmap({
               };
             } else {
               if (dayOfMonth <= daysInMonth) {
-                const dateKey = `2026-${String(monthNum).padStart(2, '0')}-${String(dayOfMonth).padStart(2, '0')}`;
+                const dateKey = `${currentYear}-${String(monthNum).padStart(2, '0')}-${String(dayOfMonth).padStart(2, '0')}`;
                 day = dayMap.get(dateKey) || {
                   date: dateKey,
                   status: 'not_scheduled',
@@ -361,25 +641,9 @@ export function HistoryHeatmap({
 
       return { monthName: mName, groups };
     });
-  }, [allDays, rowGroupsConfig]);
+  }, [allDays]);
 
-  const formatDayDate = (dateStr: string) => {
-    try {
-      if (dateStr.startsWith('future-') || dateStr.startsWith('rest-') || dateStr.startsWith('synth-')) {
-        return 'Scheduled Day';
-      }
-      const [y, m, d] = dateStr.split('-').map(Number);
-      const date = new Date(y, m - 1, d);
-      return date.toLocaleDateString('en-US', {
-        weekday: 'long',
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-      });
-    } catch {
-      return dateStr;
-    }
-  };
+  const formatDayDate = formatHeatmapDayDate;
 
   const displayTitle = title || (habitName ? `StreakKeeper: ${habitName}` : `StreakKeeper: Review & Build Plan for ${userName}`);
 
@@ -445,7 +709,7 @@ export function HistoryHeatmap({
 
             {/* 2. Grid Body: Day Labels on left + 5 Row Groups */}
             <div className="space-y-3 sm:space-y-3.5">
-              {rowGroupsConfig.map((grp, gIdx) => (
+              {ROW_GROUPS_CONFIG.map((grp, gIdx) => (
                 <div key={gIdx} className="flex items-center gap-2.5">
                   {/* Row Label (Sun, Tue, Thu, Thu, Sat) */}
                   <span className="w-8 sm:w-9 text-xs font-bold text-slate-400 text-right shrink-0">
@@ -480,18 +744,25 @@ export function HistoryHeatmap({
                                 const isFrozen = cell.status === 'frozen';
                                 const isKept = cell.status === 'kept';
                                 const isMissed = cell.status === 'missed';
-                                const isSelected = selectedDay?.date === cell.date;
+                                const isPlaceholderCell = !isValidHeatmapYmd(cell.date);
+                                const isSelected = !isPlaceholderCell && selectedDay?.date === cell.date;
                                 const isToday = cell.date === todayStr;
+                                const cellDesc = getHeatmapCellDescription(cell, todayStr);
 
                                 return (
                                   <button
                                     key={cIdx}
                                     type="button"
-                                    onClick={() => setSelectedDay(cell)}
-                                    title={`${formatDayDate(cell.date)}${isToday ? ' (Today)' : ''} · ${
-                                      isKept ? 'Kept (+10 XP)' : isFrozen ? 'Frozen' : isMissed ? 'Missed' : 'Scheduled'
-                                    }`}
-                                    className={`w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-[4px] sm:rounded-[5px] flex items-center justify-center transition-all duration-150 cursor-pointer relative ${
+                                    disabled={isPlaceholderCell}
+                                    onClick={() => {
+                                      if (!isPlaceholderCell) {
+                                        setSelectedDay(cell);
+                                      }
+                                    }}
+                                    title={isPlaceholderCell ? 'Rest day or off-plan' : `${cellDesc.label} · ${cellDesc.detail}`}
+                                    className={`w-3.5 h-3.5 sm:w-4 sm:h-4 rounded-[4px] sm:rounded-[5px] flex items-center justify-center transition-all duration-150 ${
+                                      isPlaceholderCell ? 'cursor-default opacity-70' : 'cursor-pointer'
+                                    } relative ${
                                       isSelected
                                         ? 'ring-2 ring-[#0B1635] scale-125 z-20 shadow-md'
                                         : isToday
@@ -508,6 +779,8 @@ export function HistoryHeatmap({
                                         ? 'bg-white border-2 border-slate-200/90 hover:border-slate-400 hover:scale-110 shadow-2xs'
                                         : isToday
                                         ? 'bg-white border-2 border-emerald-400 hover:scale-110'
+                                        : isPlaceholderCell
+                                        ? 'bg-[#EEF1F7] border border-slate-200/30'
                                         : 'bg-[#EEF1F7] hover:bg-slate-200/70 border border-slate-200/30'
                                     }`}
                                   >
@@ -572,12 +845,12 @@ export function HistoryHeatmap({
           {/* Direct Restore Streak Action Tile */}
           <div className="pt-3 border-t border-slate-100">
             <Link
-              href={`/restore?habitId=${habitId || 'demo-2'}`}
+              href={`/restore?habitId=${encodeURIComponent(habitId || 'demo-2')}`}
               className="inline-flex items-center justify-between w-full p-2.5 rounded-xl bg-blue-50/80 hover:bg-blue-100/90 border border-blue-200/80 text-blue-800 text-xs font-bold transition-all shadow-2xs group cursor-pointer"
             >
               <div className="flex items-center gap-2">
                 <Snowflake className="w-3.5 h-3.5 text-blue-600 group-hover:rotate-45 transition-transform" />
-                <span>Test Restore Streak</span>
+                <span>Restore Streak</span>
               </div>
               <ArrowRight className="w-3.5 h-3.5 text-blue-600 group-hover:translate-x-0.5 transition-transform" />
             </Link>
@@ -644,7 +917,7 @@ export function HistoryHeatmap({
 
               <div className="flex items-center gap-2">
                 <Link
-                  href={`/restore?habitId=${habitId || 'demo-2'}&date=${
+                  href={`/restore?habitId=${encodeURIComponent(habitId || 'demo-2')}&date=${
                     selectedDay.date.startsWith('future-') || selectedDay.date.startsWith('rest-')
                       ? '2026-10-09'
                       : selectedDay.date
@@ -671,16 +944,14 @@ export function HistoryHeatmap({
                     selectedDay.status === 'kept' ? 'bg-[#10B981]' : 'bg-slate-300'
                   }`}
                 />
-                <span>
-                  <strong>
-                    {formatDayDate(selectedDay.date)}
-                    {selectedDay.date === todayStr ? ' (Today)' : ''}
-                  </strong>
-                  :{' '}
-                  {selectedDay.status === 'kept'
-                    ? 'Completed on time (+10 XP) · Maintained streak'
-                    : 'Scheduled for today. Check in to earn +10 XP!'}
-                </span>
+                {(() => {
+                  const desc = getHeatmapCellDescription(selectedDay, todayStr);
+                  return (
+                    <span>
+                      <strong>{desc.label}</strong>: {desc.detail}
+                    </span>
+                  );
+                })()}
               </div>
               <div className="flex items-center gap-2">
                 {selectedDay.date === todayStr && onToggleToday && (

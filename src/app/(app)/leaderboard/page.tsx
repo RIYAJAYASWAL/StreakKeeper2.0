@@ -19,6 +19,10 @@ import { Avatar } from '@/components/ui/Avatar';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { api, LeaderboardEntry, UserProfile } from '@/lib/api';
 import { useSharedHabits } from '@/lib/habitsStore';
+import {
+  buildRankedLeaderboard,
+  isCurrentUserLeaderboardEntry,
+} from '@/lib/leaderboardUtils';
 
 type ScopeType = 'global' | 'friends';
 type PeriodType = 'month' | 'all';
@@ -74,53 +78,73 @@ const GLOBAL_DATA: Record<PeriodType, { topThree: LeaderboardEntry[]; list: Lead
     list: [
       {
         userId: 'g-4',
+        name: 'Ananya Iyer',
+        xp: 340,
+        level: 3,
+        image: null,
+        currentStreak: 6,
+        longestStreak: 11,
+        rank: 4,
+      },
+      {
+        userId: 'g-5',
+        name: 'Vikram Roy',
+        xp: 290,
+        level: 3,
+        image: null,
+        currentStreak: 5,
+        longestStreak: 9,
+        rank: 5,
+      },
+      {
+        userId: 'g-6',
         name: 'Alex Rivera',
         xp: 220,
         level: 2,
         image: '/images/avatar-alex.jpg',
         currentStreak: 4,
         longestStreak: 10,
-        rank: 4,
+        rank: 6,
       },
       {
-        userId: 'g-5',
+        userId: 'g-7',
         name: 'Priya Sharma',
         xp: 200,
         level: 2,
         image: null,
         currentStreak: 3,
         longestStreak: 8,
-        rank: 5,
+        rank: 7,
       },
       {
-        userId: 'g-6',
+        userId: 'g-8',
         name: 'Rohan Das',
         xp: 150,
         level: 2,
         image: null,
         currentStreak: 2,
         longestStreak: 6,
-        rank: 6,
+        rank: 8,
       },
       {
-        userId: 'g-7',
+        userId: 'g-9',
         name: 'Neha Singh',
         xp: 120,
         level: 1,
         image: null,
         currentStreak: 2,
         longestStreak: 5,
-        rank: 7,
+        rank: 9,
       },
       {
-        userId: 'g-8',
+        userId: 'g-10',
         name: 'Ishaan Kapoor',
         xp: 90,
         level: 1,
         image: '/images/avatar-ishaan.jpg',
         currentStreak: 1,
         longestStreak: 4,
-        rank: 8,
+        rank: 10,
       },
     ],
   },
@@ -129,21 +153,21 @@ const GLOBAL_DATA: Record<PeriodType, { topThree: LeaderboardEntry[]; list: Lead
       {
         userId: 'ga-1',
         name: 'Jordan Lee',
-        xp: 850,
-        level: 5,
+        xp: 1620,
+        level: 7,
         image: '/images/avatar-aarav.jpg',
-        currentStreak: 12,
-        longestStreak: 21,
+        currentStreak: 24,
+        longestStreak: 38,
         rank: 1,
       },
       {
         userId: 'ga-2',
         name: 'Maya Chen',
-        xp: 450,
-        level: 3,
+        xp: 1180,
+        level: 6,
         image: '/images/avatar-maya.jpg',
-        currentStreak: 9,
-        longestStreak: 14,
+        currentStreak: 18,
+        longestStreak: 26,
         rank: 2,
       },
       {
@@ -160,53 +184,73 @@ const GLOBAL_DATA: Record<PeriodType, { topThree: LeaderboardEntry[]; list: Lead
     list: [
       {
         userId: 'ga-4',
-        name: 'Alex Rivera',
-        xp: 220,
-        level: 2,
-        image: '/images/avatar-alex.jpg',
-        currentStreak: 4,
-        longestStreak: 10,
+        name: 'Ananya Iyer',
+        xp: 890,
+        level: 5,
+        image: null,
+        currentStreak: 14,
+        longestStreak: 19,
         rank: 4,
       },
       {
         userId: 'ga-5',
-        name: 'Priya Sharma',
-        xp: 200,
-        level: 2,
+        name: 'Vikram Roy',
+        xp: 740,
+        level: 4,
         image: null,
-        currentStreak: 3,
-        longestStreak: 8,
+        currentStreak: 11,
+        longestStreak: 16,
         rank: 5,
       },
       {
         userId: 'ga-6',
-        name: 'Rohan Das',
-        xp: 150,
-        level: 2,
-        image: null,
-        currentStreak: 2,
-        longestStreak: 6,
+        name: 'Alex Rivera',
+        xp: 620,
+        level: 4,
+        image: '/images/avatar-alex.jpg',
+        currentStreak: 9,
+        longestStreak: 15,
         rank: 6,
       },
       {
         userId: 'ga-7',
-        name: 'Neha Singh',
-        xp: 120,
-        level: 1,
+        name: 'Priya Sharma',
+        xp: 510,
+        level: 3,
         image: null,
-        currentStreak: 2,
-        longestStreak: 5,
+        currentStreak: 6,
+        longestStreak: 12,
         rank: 7,
       },
       {
         userId: 'ga-8',
-        name: 'Ishaan Kapoor',
-        xp: 90,
-        level: 1,
-        image: '/images/avatar-ishaan.jpg',
-        currentStreak: 1,
-        longestStreak: 4,
+        name: 'Rohan Das',
+        xp: 380,
+        level: 3,
+        image: null,
+        currentStreak: 5,
+        longestStreak: 9,
         rank: 8,
+      },
+      {
+        userId: 'ga-9',
+        name: 'Neha Singh',
+        xp: 290,
+        level: 2,
+        image: null,
+        currentStreak: 4,
+        longestStreak: 7,
+        rank: 9,
+      },
+      {
+        userId: 'ga-10',
+        name: 'Ishaan Kapoor',
+        xp: 210,
+        level: 2,
+        image: '/images/avatar-ishaan.jpg',
+        currentStreak: 3,
+        longestStreak: 6,
+        rank: 10,
       },
     ],
   },
@@ -589,12 +633,12 @@ const LEVEL_BREAKDOWNS: LevelRankInfo[] = [
 export default function LeaderboardPage() {
   const [activeTab, setActiveTab] = useState<TabType>('global');
   const [period, setPeriod] = useState<PeriodType>('month');
-  const [selectedLevelFilter, setSelectedLevelFilter] = useState<number | null>(3); // Default to current level (Level 3)
+  const [selectedLevelFilter, setSelectedLevelFilter] = useState<number | null>(null);
   const [allEntries, setAllEntries] = useState<LeaderboardEntry[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const myRankRowRef = useRef<HTMLDivElement | null>(null);
-  const { maxStreak: sharedMaxStreak } = useSharedHabits();
+  const { maxStreak: sharedMaxStreak, xp: sharedXp, level: sharedLevel } = useSharedHabits();
 
   // Fetch current user profile
   const { data: userProfile } = useQuery<UserProfile | null>({
@@ -631,11 +675,10 @@ export default function LeaderboardPage() {
 
   // Sync entries when query returns
   useEffect(() => {
-    if (leaderboardData && leaderboardData.entries && leaderboardData.entries.length >= 4) {
+    if (leaderboardData && leaderboardData.entries && leaderboardData.entries.length > 0) {
       setAllEntries(leaderboardData.entries);
       setNextCursor(leaderboardData.nextCursor || null);
     } else {
-      // Use the specific section dummy dataset
       const dataSet = activeTab === 'friends' ? FRIENDS_DATA[period] : GLOBAL_DATA[period];
       setAllEntries([...dataSet.topThree, ...dataSet.list]);
       setNextCursor(null);
@@ -673,19 +716,14 @@ export default function LeaderboardPage() {
   }, [activeTab]);
 
   const isEntryUser = useCallback(
-    (entry: LeaderboardEntry) =>
-      entry.userId === 'user-self' ||
-      entry.name === 'You' ||
-      (userProfile?.name && entry.name === userProfile.name) ||
-      entry.name === 'Riya' ||
-      (currentUserId ? entry.userId === currentUserId : false),
-    [userProfile?.name, currentUserId]
+    (entry: LeaderboardEntry) => isCurrentUserLeaderboardEntry(entry, currentUserId),
+    [currentUserId]
   );
 
   const getEntryName = useCallback(
     (entry: LeaderboardEntry) => {
       if (isEntryUser(entry)) {
-        return userProfile?.name?.split(' ')[0] || entry.name || 'Riya';
+        return userProfile?.name?.split(' ')[0] || entry.name || 'You';
       }
       return entry.name || 'Member';
     },
@@ -705,63 +743,41 @@ export default function LeaderboardPage() {
   // Active section data fallback
   const sectionData = activeTab === 'friends' ? FRIENDS_DATA[period] : GLOBAL_DATA[period];
 
-  const userEffectiveStreak = sharedMaxStreak || 7;
-  const userEffectiveLongest = Math.max(14, userEffectiveStreak);
-  const userEffectiveXp = userProfile?.xp || 450;
-  const userEffectiveLevel = userProfile?.level || 3;
+  const userEffectiveStreak = sharedMaxStreak;
+  const userEffectiveLongest = sharedMaxStreak;
+  const userEffectiveXp = userProfile
+    ? sharedXp
+    : (typeof sharedXp === 'number' ? sharedXp : 0);
+  const userEffectiveLevel = userProfile
+    ? Math.max(userProfile.level ?? 1, sharedLevel || 1)
+    : (sharedLevel || 1);
 
-  // Strictly sort all entries by streak descending, ensuring accurate leaderboard rankings
+  // Strictly sort all entries by streak days descending and deduplicate current user
   const processedEntries = useMemo(() => {
-    const rawList =
-      allEntries && allEntries.length > 0
-        ? allEntries
-        : [...sectionData.topThree, ...sectionData.list];
-
-    // 1. Force user's real streak & XP into their entry across all tabs
-    const enriched = rawList.map((entry) => {
-      if (isEntryUser(entry)) {
-        return {
-          ...entry,
-          currentStreak: userEffectiveStreak,
-          longestStreak: userEffectiveLongest,
-          xp: userEffectiveXp,
-          level: userEffectiveLevel,
-          image: userProfile?.image || entry.image || '/images/avatar-riya.jpg',
-        };
+    return buildRankedLeaderboard(
+      allEntries,
+      [...sectionData.topThree, ...sectionData.list],
+      {
+        id: currentUserId,
+        name: userProfile?.name,
+        image: userProfile?.image,
+        streak: userEffectiveStreak,
+        longestStreak: userEffectiveLongest,
+        xp: userEffectiveXp,
+        level: userEffectiveLevel,
       }
-      return entry;
-    });
-
-    // 2. Sort strictly: highest currentStreak first, then longestStreak, then xp
-    const sorted = [...enriched].sort((a, b) => {
-      if (b.currentStreak !== a.currentStreak) {
-        return b.currentStreak - a.currentStreak;
-      }
-      if (b.longestStreak !== a.longestStreak) {
-        return b.longestStreak - a.longestStreak;
-      }
-      return b.xp - a.xp;
-    });
-
-    // 3. Recalculate rank (1, 2, 3...) strictly according to the sorted order
-    let currentRank = 1;
-    return sorted.map((entry, idx) => {
-      if (idx > 0) {
-        const prev = sorted[idx - 1];
-        if (
-          entry.currentStreak !== prev.currentStreak ||
-          entry.longestStreak !== prev.longestStreak ||
-          entry.xp !== prev.xp
-        ) {
-          currentRank = idx + 1;
-        }
-      }
-      return {
-        ...entry,
-        rank: currentRank,
-      };
-    });
-  }, [allEntries, sectionData, isEntryUser, userEffectiveStreak, userEffectiveLongest, userEffectiveXp, userEffectiveLevel, userProfile?.image]);
+    );
+  }, [
+    allEntries,
+    sectionData,
+    currentUserId,
+    userProfile?.name,
+    userProfile?.image,
+    userEffectiveStreak,
+    userEffectiveLongest,
+    userEffectiveXp,
+    userEffectiveLevel,
+  ]);
 
   // Top 3 Podium strictly matching the top 3 sorted streak holders
   const rank1 = processedEntries[0] || sectionData.topThree[0];
@@ -772,7 +788,9 @@ export default function LeaderboardPage() {
   const listEntries = processedEntries.slice(3);
 
   // Selected level breakdown for "My Rank" view
-  const currentLevelInfo = LEVEL_BREAKDOWNS.find((l) => l.level === (selectedLevelFilter ?? 3)) || LEVEL_BREAKDOWNS[2];
+  const currentLevelInfo =
+    LEVEL_BREAKDOWNS.find((l) => l.level === (selectedLevelFilter ?? userEffectiveLevel)) ||
+    LEVEL_BREAKDOWNS[LEVEL_BREAKDOWNS.length - 1];
 
   const currentUserEntry = processedEntries.find(isEntryUser);
   const userRankDisplay = currentUserEntry?.rank ?? 3;
@@ -1164,9 +1182,8 @@ export default function LeaderboardPage() {
               </div>
             ) : (
               listEntries.map((entry: LeaderboardEntry) => {
-                const isCurrentUser =
-                  (currentUserId && entry.userId === currentUserId) || entry.name === 'You';
-                const displayName = isCurrentUser ? 'You' : entry.name || 'Member';
+                const isCurrentUser = isEntryUser(entry);
+                const displayName = getEntryName(entry);
 
                 return (
                   <div
