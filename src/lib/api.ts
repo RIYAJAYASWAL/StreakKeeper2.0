@@ -394,6 +394,7 @@ export const api = {
         triggers: TriggerPoint[];
         completionRate: number;
         weeklySeries: Array<{ weekStart: string; rate: number }>;
+        weeklyByDay?: Array<{ day: string; scheduled: number; completed: number; rate: number }>;
       }>(`/api/analytics/triggers${qs}`);
     },
     getHeatmap: (weeks = 14, habitId?: string) => {

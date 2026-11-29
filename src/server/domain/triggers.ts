@@ -27,6 +27,13 @@ export interface WeeklyCompletion {
   rate: number;
 }
 
+export interface WeeklyDayCompletion {
+  day: string;
+  scheduled: number;
+  completed: number;
+  rate: number;
+}
+
 export interface HeatmapDay {
   date: string;
   status: HeatmapStatus;
@@ -136,6 +143,7 @@ export function computeTriggerAnalytics(input: {
   triggers: TriggerPoint[];
   completionRate: number;
   weekly: WeeklyCompletion[];
+  weeklyByDay?: WeeklyDayCompletion[];
 } {
   const today = toDateOnly(input.today);
   const from = toDateOnly(input.from);
@@ -221,10 +229,35 @@ export function computeTriggerAnalytics(input: {
     rate: roundPercent(stats.completed, stats.scheduled),
   }));
 
+  const dayLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const currentWeekStart = startOfISOWeek(today);
+  const weeklyByDay = dayLabels.map((day, dayIndex) => {
+    let scheduled = 0;
+    let completed = 0;
+    const date = addUtcDays(currentWeekStart, dayIndex);
+
+    if (date.getTime() <= today.getTime()) {
+      for (const habit of input.habits) {
+        if (!isScheduledDay(habit, date)) continue;
+        scheduled += 1;
+        const checkIn = checkInByKey.get(`${habit.id}:${formatYmd(date)}`);
+        if (checkIn?.status === CheckInStatus.COMPLETED) completed += 1;
+      }
+    }
+
+    return {
+      day,
+      scheduled,
+      completed,
+      rate: roundPercent(completed, scheduled),
+    };
+  });
+
   return {
     triggers: sortTriggers(triggers),
     completionRate: roundPercent(completed, scheduled),
     weekly,
+    weeklyByDay,
   };
 }
 

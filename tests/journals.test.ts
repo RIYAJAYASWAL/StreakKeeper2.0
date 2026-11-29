@@ -794,4 +794,66 @@ describe('Journals Service & API Routes', () => {
       ).toBe('/images/custom.png');
     });
   });
+
+  describe('per-account journal pool selection and shuffle', () => {
+    it('provides 18 unique curated journals and returns different shuffled subsets per account and nonce', async () => {
+      const { DEMO_JOURNALS, selectJournalsForUser, shuffleJournalsWithSeed } = await import(
+        '@/lib/demoJournals'
+      );
+
+      expect(DEMO_JOURNALS.length).toBe(18);
+      const uniqueIds = new Set(DEMO_JOURNALS.map((j) => j.id));
+      expect(uniqueIds.size).toBe(18);
+
+      const userASet = selectJournalsForUser({
+        seedKey: 'user-riya:2026-11-29',
+        shuffleNonce: 0,
+        count: 9,
+      });
+      const userBSet = selectJournalsForUser({
+        seedKey: 'user-alexa:2026-11-29',
+        shuffleNonce: 0,
+        count: 9,
+      });
+      const userAShuffled = selectJournalsForUser({
+        seedKey: 'user-riya:2026-11-29',
+        shuffleNonce: 1,
+        count: 9,
+      });
+
+      expect(userASet).toHaveLength(9);
+      expect(userBSet).toHaveLength(9);
+      expect(userAShuffled).toHaveLength(9);
+
+      const idsA = userASet.map((j) => j.id);
+      const idsB = userBSet.map((j) => j.id);
+      const idsAShuffled = userAShuffled.map((j) => j.id);
+
+      // Deterministic for identical inputs
+      expect(
+        selectJournalsForUser({ seedKey: 'user-riya:2026-11-29', shuffleNonce: 0, count: 9 }).map(
+          (j) => j.id
+        )
+      ).toEqual(idsA);
+
+      // Distinct across accounts and shuffle button clicks
+      expect(idsA).not.toEqual(idsB);
+      expect(idsA).not.toEqual(idsAShuffled);
+
+      // Respects excludeTitles deduplication
+      const excluded = new Set([DEMO_JOURNALS[0].title.toLowerCase()]);
+      const filteredSet = selectJournalsForUser({
+        seedKey: 'user-riya:2026-11-29',
+        shuffleNonce: 0,
+        count: 18,
+        excludeTitles: excluded,
+      });
+      expect(filteredSet.some((j) => j.title === DEMO_JOURNALS[0].title)).toBe(false);
+
+      // shuffleJournalsWithSeed preserves length and items
+      const reordered = shuffleJournalsWithSeed([1, 2, 3, 4, 5], 'seed-1');
+      expect(reordered).toHaveLength(5);
+      expect([...reordered].sort()).toEqual([1, 2, 3, 4, 5]);
+    });
+  });
 });

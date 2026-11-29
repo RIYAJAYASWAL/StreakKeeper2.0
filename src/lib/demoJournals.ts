@@ -210,6 +210,169 @@ export const DEMO_JOURNALS: JournalItem[] = [
     author: { id: 'u-sofia', name: 'Sofia Lindqvist' },
     likesCount: 29,
     commentsCount: 7,
-    imageUrl: '/images/walking.png'
+    imageUrl: '/images/walking.png',
+  },
+  {
+    id: 'demo-10',
+    title: 'Five-Minute Box Breathing Before Meetings',
+    body: 'Pausing for four rounds of 4-4-4-4 breathing before high-stakes calls keeps my tone calm and my thinking sharp.\n\nIt takes under two minutes and prevents carrying stress from one meeting into the next.',
+    category: 'MINDFULNESS',
+    visibility: 'PUBLIC',
+    createdAt: new Date(Date.now() - 10 * DAY_MS).toISOString(),
+    author: { id: 'u-ananya', name: 'Ananya Iyer' },
+    likesCount: 38,
+    commentsCount: 9,
+    imageUrl: '/images/meditation.png',
+  },
+  {
+    id: 'demo-11',
+    title: 'Weekly Review: 15 Minutes Every Sunday',
+    body: 'Reviewing completed habits and clearing loose calendar tasks every Sunday afternoon removes Monday dread. Small weekly resets keep long-term goals realistic.',
+    category: 'PRODUCTIVITY',
+    visibility: 'PUBLIC',
+    createdAt: new Date(Date.now() - 11 * DAY_MS).toISOString(),
+    author: { id: 'u-rohan', name: 'Rohan Kapoor' },
+    likesCount: 44,
+    commentsCount: 10,
+    imageUrl: '/images/review.png',
+  },
+  {
+    id: 'demo-12',
+    title: 'Strength Consistency Over Heavy PRs',
+    body: 'Showing up for three 35-minute kettlebell sessions every week beat chasing max lifts once a month. Zero joint soreness and steady weekly volume.',
+    category: 'FITNESS',
+    visibility: 'PUBLIC',
+    createdAt: new Date(Date.now() - 12 * DAY_MS).toISOString(),
+    author: { id: 'u-vikram', name: 'Vikram Rao' },
+    likesCount: 47,
+    commentsCount: 12,
+    imageUrl: '/images/strength.png',
+  },
+  {
+    id: 'demo-13',
+    title: 'Learning One Concept Deeply Each Morning',
+    body: 'Writing a 4-sentence summary in plain language after reading documentation exposes blind spots immediately. Retention jumped once I stopped passively skimming tutorials.',
+    category: 'LEARNING',
+    visibility: 'PUBLIC',
+    createdAt: new Date(Date.now() - 13 * DAY_MS).toISOString(),
+    author: { id: 'u-kavita', name: 'Kavita Chawla' },
+    likesCount: 35,
+    commentsCount: 8,
+    imageUrl: '/images/learn.png',
+  },
+  {
+    id: 'demo-14',
+    title: 'Consistent Sleep Anchor Time',
+    body: 'Waking up within the same 30-minute window even on weekends stabilized my morning energy far better than catching up with 11 AM sleep-ins.',
+    category: 'HEALTH',
+    visibility: 'PUBLIC',
+    createdAt: new Date(Date.now() - 14 * DAY_MS).toISOString(),
+    author: { id: 'u-sneha', name: 'Sneha Patel' },
+    likesCount: 51,
+    commentsCount: 13,
+    imageUrl: '/images/sleeping.png',
+  },
+  {
+    id: 'demo-15',
+    title: 'Habit Stacking With Morning Coffee',
+    body: 'Linking my 5-minute stretch directly after pouring morning coffee removed willpower from the equation. Existing routines make reliable triggers for new habits.',
+    category: 'OTHER',
+    visibility: 'PUBLIC',
+    createdAt: new Date(Date.now() - 15 * DAY_MS).toISOString(),
+    author: { id: 'u-dev', name: 'Dev Malhotra' },
+    likesCount: 39,
+    commentsCount: 6,
+    imageUrl: '/images/flame.png',
+  },
+  {
+    id: 'demo-16',
+    title: 'Mobility Flow Between Desk Sprints',
+    body: 'Doing 3 minutes of thoracic twists and calf raises between work pomodoros eliminated my lower-back stiffness completely by week two.',
+    category: 'FITNESS',
+    visibility: 'PUBLIC',
+    createdAt: new Date(Date.now() - 16 * DAY_MS).toISOString(),
+    author: { id: 'u-ishaan', name: 'Ishaan Verma' },
+    likesCount: 30,
+    commentsCount: 7,
+    imageUrl: '/images/fire-icon.png',
+  },
+  {
+    id: 'demo-17',
+    title: 'Spaced Repetition for Language Vocabulary',
+    body: 'Reviewing 12 flashcards while waiting for lunch keeps my streak alive on busy days. Five quiet minutes daily beats one exhausting cram session.',
+    category: 'LEARNING',
+    visibility: 'PUBLIC',
+    createdAt: new Date(Date.now() - 17 * DAY_MS).toISOString(),
+    author: { id: 'u-claire', name: 'Claire Moreau' },
+    likesCount: 42,
+    commentsCount: 11,
+    imageUrl: '/images/lang.png',
+  },
+  {
+    id: 'demo-18',
+    title: 'Lowering the Bar on Low-Energy Days',
+    body: 'Keeping a "minimum viable habit" version—1 page read or 5 pushups—kept my identity intact during travel weeks when full sessions felt impossible.',
+    category: 'OTHER',
+    visibility: 'PUBLIC',
+    createdAt: new Date(Date.now() - 18 * DAY_MS).toISOString(),
+    author: { id: 'u-maya', name: 'Maya Chen' },
+    likesCount: 58,
+    commentsCount: 15,
+    imageUrl: '/images/low.png',
   },
 ];
+
+function hashSeed(seed: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i += 1) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/**
+ * Deterministic Fisher-Yates shuffle driven by a string seed.
+ * Equal seeds yield equal ordering; different user IDs or nonces yield distinct feeds.
+ */
+export function shuffleJournalsWithSeed<T>(items: readonly T[], seed: string): T[] {
+  const copy = [...items];
+  let state = hashSeed(seed) || 1;
+
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    // Mulberry32 step
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    const rand = ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+
+    const j = Math.floor(rand * (i + 1));
+    const tmp = copy[i];
+    copy[i] = copy[j];
+    copy[j] = tmp;
+  }
+
+  return copy;
+}
+
+/**
+ * Picks a shuffled subset of curated journals tailored per user/session seed.
+ */
+export function selectJournalsForUser(params: {
+  pool?: readonly JournalItem[];
+  seedKey: string;
+  shuffleNonce?: number;
+  count?: number;
+  excludeTitles?: Set<string>;
+}): JournalItem[] {
+  const pool = params.pool ?? DEMO_JOURNALS;
+  const filtered = params.excludeTitles
+    ? pool.filter((j) => !params.excludeTitles!.has(j.title.toLowerCase()))
+    : [...pool];
+
+  const seed = `${params.seedKey}:${params.shuffleNonce ?? 0}`;
+  const shuffled = shuffleJournalsWithSeed(filtered, seed);
+  const limit = params.count ?? 9;
+
+  return shuffled.slice(0, Math.min(limit, shuffled.length));
+}

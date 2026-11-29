@@ -19,6 +19,10 @@ const RANGE_LABELS: Record<TimeRange, string> = {
   '90d': 'Last 90 days',
 };
 
+// Keep demo-only variation deterministic and isolated from real account analytics.
+const DEMO_ACCOUNT_EMAILS = ['riya@example.com', 'alex@ex.com'];
+const DEMO_WEEKLY_RATES = [72, 88, 64, 80, 56, 92, 76];
+
 export default function AnalyticsPage() {
   const [range, setRange] = useState<TimeRange>('7d');
   const [rangeDropdownOpen, setRangeDropdownOpen] = useState(false);
@@ -27,6 +31,20 @@ export default function AnalyticsPage() {
     maxStreak: sharedMaxStreak,
     completionRate: sharedCompletionRate,
   } = useSharedHabits();
+
+  const { data: userProfile, isLoading: isUserLoading } = useQuery({
+    queryKey: ['user-profile'],
+    queryFn: async () => {
+      try {
+        const res = await api.me.get();
+        return res.user;
+      } catch {
+        return null;
+      }
+    },
+    staleTime: 60 * 1000,
+  });
+  const isDemoAccount = DEMO_ACCOUNT_EMAILS.includes(userProfile?.email.toLowerCase() ?? '');
 
   // 1. Fetch Trigger Analytics & Completion Rates from GET /api/analytics/triggers
   const { data: analyticsData, isLoading: isAnalyticsLoading } = useQuery({
@@ -153,18 +171,26 @@ export default function AnalyticsPage() {
   // Weekly bar chart data (Mon-Sun)
   const weeklyCompletionData = useMemo<DayCompletion[]>(() => {
     const dayLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    if (isDemoAccount) {
+      return dayLabels.map((day, index) => ({
+        day,
+        rate: DEMO_WEEKLY_RATES[index],
+      }));
+    }
     if (!hasAnyHabits) {
       return dayLabels.map((day) => ({ day, rate: 0 }));
     }
-    const weekly = (analyticsData as any)?.weekly || (analyticsData as any)?.weeklySeries;
-    if (Array.isArray(weekly) && weekly.length === 7) {
+    const weeklyByDay = (analyticsData as any)?.weeklyByDay;
+    if (Array.isArray(weeklyByDay) && weeklyByDay.length === 7) {
       return dayLabels.map((day, idx) => ({
         day,
-        rate: typeof weekly[idx]?.rate === 'number' ? weekly[idx].rate : 0,
+        rate: typeof weeklyByDay[idx]?.rate === 'number' ? weeklyByDay[idx].rate : 0,
+        scheduled: weeklyByDay[idx]?.scheduled,
+        completed: weeklyByDay[idx]?.completed,
       }));
     }
-    return dayLabels.map((day) => ({ day, rate: sharedCompletionRate }));
-  }, [hasAnyHabits, analyticsData, sharedCompletionRate]);
+    return [];
+  }, [isDemoAccount, hasAnyHabits, analyticsData]);
 
   const aiInsightCopy = useMemo(() => {
     if (aiData?.content) {
@@ -176,7 +202,7 @@ export default function AnalyticsPage() {
     return `Your current streak is ${currentStreak} days with a ${overallProgress}% completion rate. Keep building consistency!`;
   }, [aiData, hasAnyHabits, currentStreak, overallProgress]);
 
-  const isLoading = isAnalyticsLoading || isHabitsLoading;
+  const isLoading = isAnalyticsLoading || isHabitsLoading || isUserLoading;
 
   return (
     <div className="space-y-6 pb-10 max-w-7xl mx-auto">
@@ -265,6 +291,7 @@ export default function AnalyticsPage() {
         {/* Weekly Habit Completion Bar Chart */}
         <WeeklyBarChart
           data={weeklyCompletionData}
+          isDemoData={isDemoAccount}
           isLoading={isLoading}
         />
       </div>

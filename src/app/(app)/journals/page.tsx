@@ -22,13 +22,17 @@ import {
   Filter,
   ArrowRight,
   Tag,
+  Shuffle,
 } from 'lucide-react';
+import { api, UserProfile } from '@/lib/api';
 import { useToast } from '@/components/ui/Toast';
 import { Skeleton } from '@/components/ui/Skeleton';
 import {
   DEMO_JOURNALS,
   JOURNAL_CATEGORY_META as categoryMeta,
   resolveJournalImageUrl,
+  selectJournalsForUser,
+  shuffleJournalsWithSeed,
   type JournalItem,
 } from '@/lib/demoJournals';
 import { useSharedHabits } from '@/lib/habitsStore';
@@ -62,8 +66,27 @@ export default function JournalsPage() {
   const [activeTab, setActiveTab] = useState<'all' | 'my'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [visibilityFilter, setVisibilityFilter] = useState<'ALL' | 'PUBLIC' | 'PRIVATE'>('ALL');
-  const [sortBy, setSortBy] = useState<'latest' | 'oldest'>('latest');
+  const [sortBy, setSortBy] = useState<'shuffled' | 'latest' | 'oldest'>('shuffled');
+  const [shuffleNonce, setShuffleNonce] = useState(0);
+  const [todayKey, setTodayKey] = useState('');
   const [isWriteModalOpen, setIsWriteModalOpen] = useState(false);
+
+  useEffect(() => {
+    setTodayKey(new Date().toISOString().slice(0, 10));
+  }, []);
+
+  const { data: userProfile } = useQuery<UserProfile | null>({
+    queryKey: ['user-profile'],
+    queryFn: async () => {
+      try {
+        const res = await api.me.get();
+        return res.user;
+      } catch {
+        return null;
+      }
+    },
+    staleTime: 60 * 1000,
+  });
 
   // Form states
   const [newTitle, setNewTitle] = useState('');
@@ -215,15 +238,24 @@ export default function JournalsPage() {
   });
 
   // Filter & sort logic
+  const seedKey = `${userProfile?.id || 'guest'}:${todayKey || 'default'}`;
+
   const displayedJournals = useMemo(() => {
     let sourceList: JournalItem[] = [];
 
     if (activeTab === 'my') {
       sourceList = myJournalsData || [];
     } else {
-      // Merge backend community feed with expanded inspiration journals (deduplicated by title)
+      // Merge backend community feed with a per-account shuffled selection from the 18-journal pool
       const seenTitles = new Set(feedItems.map((j) => j.title.toLowerCase()));
-      const extraDemo = DEMO_JOURNALS.filter((j) => !seenTitles.has(j.title.toLowerCase()));
+      const extraDemo = searchQuery.trim()
+        ? DEMO_JOURNALS.filter((j) => !seenTitles.has(j.title.toLowerCase()))
+        : selectJournalsForUser({
+            seedKey,
+            shuffleNonce,
+            count: 9,
+            excludeTitles: seenTitles,
+          });
       sourceList = [...feedItems, ...extraDemo];
     }
 
@@ -244,15 +276,19 @@ export default function JournalsPage() {
       );
     }
 
-    // Apply sort
+    // Apply sort (shuffled order for All Journals feed, or chronological latest/oldest)
+    if (sortBy === 'shuffled' && activeTab === 'all') {
+      return shuffleJournalsWithSeed(sourceList, `${seedKey}:feed:${shuffleNonce}`);
+    }
+
     const sorted = [...sourceList].sort((a, b) => {
       const timeA = new Date(a.createdAt).getTime();
       const timeB = new Date(b.createdAt).getTime();
-      return sortBy === 'latest' ? timeB - timeA : timeA - timeB;
+      return sortBy === 'oldest' ? timeA - timeB : timeB - timeA;
     });
 
     return sorted;
-  }, [activeTab, myJournalsData, feedItems, visibilityFilter, searchQuery, sortBy]);
+  }, [activeTab, myJournalsData, feedItems, visibilityFilter, searchQuery, sortBy, seedKey, shuffleNonce]);
 
   // Handle habit selection auto-fill category
   const handleHabitChange = (hId: string) => {
@@ -425,14 +461,31 @@ export default function JournalsPage() {
             </button>
           </div>
 
-          {/* Sort Select Dropdown */}
+          {/* Shuffle & Sort Select Row */}
           <div className="flex items-center gap-2">
+            {activeTab === 'all' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShuffleNonce((n) => n + 1);
+                  setSortBy('shuffled');
+                  refetchFeed();
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold bg-white/85 hover:bg-white text-navy-950 border border-slate-200/80 shadow-2xs hover:shadow-sm transition-all cursor-pointer"
+                title="Load a fresh shuffled set of journals"
+              >
+                <Shuffle className="w-3.5 h-3.5 text-indigo-600" />
+                <span>Shuffle</span>
+              </button>
+            )}
+
             <div className="relative">
               <select
                 value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as 'latest' | 'oldest')}
+                onChange={(e) => setSortBy(e.target.value as 'shuffled' | 'latest' | 'oldest')}
                 className="appearance-none bg-white/85 hover:bg-white border border-slate-200/80 rounded-full pl-4 pr-8 py-1.5 text-xs font-bold text-navy-950 shadow-2xs focus:ring-2 focus:ring-navy-900/10 outline-hidden cursor-pointer transition-all"
               >
+                <option value="shuffled">For You (Shuffled)</option>
                 <option value="latest">Latest</option>
                 <option value="oldest">Oldest</option>
               </select>

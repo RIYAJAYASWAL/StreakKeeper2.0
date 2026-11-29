@@ -98,6 +98,7 @@ describe('Triggers and Heatmap Domain Logic', () => {
 
       expect(result.triggers).toEqual([]);
       expect(result.completionRate).toBe(100);
+      expect(result.weeklyByDay?.map((day) => day.rate)).toEqual([100, 100, 100, 100, 0, 0, 0]);
     });
 
     it('identifies missed days and day-of-week triggers when habits exist but checkIns and freezes are empty', () => {

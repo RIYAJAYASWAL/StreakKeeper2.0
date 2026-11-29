@@ -691,9 +691,9 @@ function HabitCardItem({ habit, frozenEntries, weekRange, onToggleComplete, onCl
       habit.dots && Array.isArray(habit.dots)
         ? [...habit.dots]
         : computeWeeklyDots(
-            habit.isCompleted ?? false,
-            habit.streak?.current ?? habit.streakDays ?? 0
-          );
+          habit.isCompleted ?? false,
+          habit.streak?.current ?? habit.streakDays ?? 0
+        );
 
     return weekRange.dates.map((dateStr, idx) => {
       if (idx > todayIdx) return 'NONE';
@@ -771,11 +771,10 @@ function HabitCardItem({ habit, frozenEntries, weekRange, onToggleComplete, onCl
             onToggleComplete();
           }}
           aria-label={habit.isCompleted ? `Completed ${habit.name}` : `Mark ${habit.name} completed`}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer shrink-0 ${
-            habit.isCompleted
-              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
-              : 'bg-navy-900 text-white hover:bg-navy-800 shadow-xs'
-          }`}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer shrink-0 ${habit.isCompleted
+            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
+            : 'bg-navy-900 text-white hover:bg-navy-800 shadow-xs'
+            }`}
         >
           <Check className="w-3.5 h-3.5 stroke-[2.5]" />
           <span>{habit.isCompleted ? 'Completed' : 'Mark Done'}</span>

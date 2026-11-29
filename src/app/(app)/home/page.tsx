@@ -631,11 +631,10 @@ export default function HomePage() {
                             type="button"
                             onClick={() => handleToggleHabit(habit.id)}
                             aria-label={habit.isCompleted ? `Completed ${habit.name}` : `Mark ${habit.name} completed`}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
-                              habit.isCompleted
-                                ? 'bg-emerald-500/15 text-emerald-700 border border-emerald-300/60 hover:bg-emerald-500/25'
-                                : 'bg-navy-900 text-white hover:bg-navy-800 shadow-2xs'
-                            }`}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer ${habit.isCompleted
+                              ? 'bg-emerald-500/15 text-emerald-700 border border-emerald-300/60 hover:bg-emerald-500/25'
+                              : 'bg-navy-900 text-white hover:bg-navy-800 shadow-2xs'
+                              }`}
                           >
                             <Check className="w-3 h-3 stroke-[2.5]" />
                             <span>{habit.isCompleted ? 'Completed' : 'Mark Done'}</span>
