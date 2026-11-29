@@ -782,4 +782,16 @@ describe('Journals Service & API Routes', () => {
       expect(prisma.xpEvent.create).not.toHaveBeenCalled();
     });
   });
+
+  describe('resolveJournalImageUrl', () => {
+    it('maps Clarity in Stillness to /images/meditation.png and respects explicit imageUrl', async () => {
+      const { resolveJournalImageUrl } = await import('@/lib/demoJournals');
+      expect(resolveJournalImageUrl({ title: 'Clarity in Stillness' })).toBe('/images/meditation.png');
+      expect(resolveJournalImageUrl({ title: 'System Design Insights' })).toBe('/images/settings.png');
+      expect(resolveJournalImageUrl({ title: 'Finding Balance in My Routine' })).toBe('/images/finding-balance.png');
+      expect(
+        resolveJournalImageUrl({ title: 'Custom', imageUrl: '/images/custom.png' })
+      ).toBe('/images/custom.png');
+    });
+  });
 });

@@ -235,8 +235,8 @@ describe('monthly freeze allowance and persistence', () => {
         list.forEach((fn) => fn(evt));
         return true;
       },
-      addEventListener: () => {},
-      removeEventListener: () => {},
+      addEventListener: () => { },
+      removeEventListener: () => { },
     };
     (globalThis as any).window = mockWindow;
     (globalThis as any).CustomEvent =
@@ -336,6 +336,56 @@ describe('monthly freeze allowance and persistence', () => {
     expect(computeDashboardMaxStreak([{ ...serverHabits[0], streak: { current: 10, longest: 10, lastCountedDate: '2026-11-29' } }], 7)).toBe(10);
     // Brand-new account -> 0
     expect(computeDashboardMaxStreak([], 0)).toBe(0);
+  });
+
+  it('keeps demo starter habits pre-marked while non-demo account habits never auto-mark or roll over done', () => {
+    installMockBrowserStorage();
+    // Demo mode keeps demo-1 and demo-2 pre-completed
+    const demoHabits = loadStoredHabits();
+    expect(demoHabits.find((h) => h.id === 'demo-1')?.isCompleted).toBe(true);
+    expect(demoHabits.find((h) => h.id === 'demo-2')?.isCompleted).toBe(true);
+
+    // Real account with local + server habits rolled over from yesterday without today's check-in
+    clearActiveStoreUser();
+    ensureStoreReadyForUser({ id: 'real-acc-1', xp: 10, hasServerHabits: true });
+    const storage = (globalThis as any).window.localStorage;
+    storage.setItem(
+      'streakkeeper_habits_v3:real-acc-1',
+      JSON.stringify([
+        {
+          id: 'local-123',
+          name: 'Hydrate',
+          category: 'HEALTH',
+          frequencyType: 'DAILY',
+          subtitle: 'Daily · Health',
+          currentCount: 1,
+          targetCount: 1,
+          isCompleted: true,
+          streakDays: 1,
+          dots: ['NONE', 'NONE', 'NONE', 'NONE', 'NONE', 'COMPLETED', 'NONE'],
+        },
+        {
+          id: 'srv-456',
+          name: 'Journal',
+          category: 'MINDFULNESS',
+          frequencyType: 'DAILY',
+          subtitle: 'Daily · Mindfulness',
+          currentCount: 1,
+          targetCount: 1,
+          isCompleted: true,
+          streakDays: 1,
+          dots: ['NONE', 'NONE', 'NONE', 'NONE', 'NONE', 'COMPLETED', 'NONE'],
+        },
+      ])
+    );
+    storage.setItem(
+      'streakkeeper_dates_v3:real-acc-1',
+      JSON.stringify({ 'local-123': ['2026-11-28'], 'srv-456': ['2026-11-28'] })
+    );
+    storage.setItem('streakkeeper_active_date_v1:real-acc-1', '2026-11-28');
+
+    const loaded = loadStoredHabits();
+    expect(loaded.every((h) => h.isCompleted === false && h.currentCount === 0)).toBe(true);
   });
 });
 

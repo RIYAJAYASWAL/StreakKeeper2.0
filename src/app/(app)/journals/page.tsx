@@ -28,6 +28,7 @@ import { Skeleton } from '@/components/ui/Skeleton';
 import {
   DEMO_JOURNALS,
   JOURNAL_CATEGORY_META as categoryMeta,
+  resolveJournalImageUrl,
   type JournalItem,
 } from '@/lib/demoJournals';
 import { useSharedHabits } from '@/lib/habitsStore';
@@ -511,31 +512,29 @@ export default function JournalsPage() {
                   {/* Left: Thumbnail & Content Info */}
                   <div className="flex items-start gap-4 min-w-0 flex-1">
                     {/* Thumbnail box */}
-                    <div className="relative w-16 h-16 sm:w-18 sm:h-18 rounded-[16px] overflow-hidden shrink-0 shadow-xs flex items-center justify-center bg-gradient-to-br transition-transform group-hover:scale-105 duration-200">
-                      {journal.imageUrl || journal.title.includes('Finding Balance') || journal.title.includes('Small Changes') || journal.title.includes('Fitness Journey') ? (
-                        <div className="w-full h-full bg-[#FFF5F5] border border-slate-100/80 flex items-center justify-center p-2">
-                          <img
-                            src={
-                              journal.imageUrl ||
-                              (journal.title.includes('Fitness Journey')
-                                ? '/images/fitness-journey.png'
-                                : journal.title.includes('Small Changes')
-                                  ? '/images/small-changes.png'
-                                  : '/images/finding-balance.png')
-                            }
-                            alt={journal.title}
-                            className="w-full h-full object-contain"
-                          />
+                    {(() => {
+                      const thumbnailUrl = resolveJournalImageUrl(journal);
+                      return (
+                        <div className="relative w-16 h-16 sm:w-18 sm:h-18 rounded-[16px] overflow-hidden shrink-0 shadow-xs flex items-center justify-center bg-gradient-to-br transition-transform group-hover:scale-105 duration-200">
+                          {thumbnailUrl ? (
+                            <div className="w-full h-full bg-[#FFF5F5] border border-slate-100/80 flex items-center justify-center p-2">
+                              <img
+                                src={thumbnailUrl}
+                                alt={journal.title}
+                                className="w-full h-full object-contain"
+                              />
+                            </div>
+                          ) : (
+                            <div
+                              className={`w-full h-full bg-gradient-to-br ${meta.gradient} flex items-center justify-center text-white relative`}
+                            >
+                              <span className="text-xl drop-shadow-md select-none">{meta.icon}</span>
+                              <div className="absolute inset-0 bg-white/10 backdrop-blur-[1px]" />
+                            </div>
+                          )}
                         </div>
-                      ) : (
-                        <div
-                          className={`w-full h-full bg-gradient-to-br ${meta.gradient} flex items-center justify-center text-white relative`}
-                        >
-                          <span className="text-xl drop-shadow-md select-none">{meta.icon}</span>
-                          <div className="absolute inset-0 bg-white/10 backdrop-blur-[1px]" />
-                        </div>
-                      )}
-                    </div>
+                      );
+                    })()}
 
                     {/* Middle: Title, Author, Date, Hashtags */}
                     <div className="min-w-0 flex-1 space-y-1.5">

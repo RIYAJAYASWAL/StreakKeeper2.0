@@ -26,6 +26,7 @@ import {
   ensureStoreReadyForUser,
   levelFromXp,
 } from '@/lib/habitsStore';
+import { buildPersonalizedHomeInsight } from '@/lib/insightUtils';
 
 // Level title mapping
 const LEVEL_TITLES: Record<number, string> = {
@@ -144,9 +145,9 @@ export default function HomePage() {
     },
   });
 
-  // 4. Analytics Triggers query
+  // 4. Analytics Triggers query (scoped by authenticated user id)
   const { data: triggersData, isLoading: isTriggersLoading } = useQuery({
-    queryKey: ['triggers'],
+    queryKey: ['triggers', userProfile?.id],
     queryFn: async () => {
       try {
         const res = await api.analytics.getTriggers();
@@ -157,9 +158,9 @@ export default function HomePage() {
     },
   });
 
-  // 5. AI Insight query
+  // 5. AI Insight query (scoped by authenticated user id)
   const { data: aiInsightData, isLoading: isAiLoading } = useQuery({
-    queryKey: ['ai-latest'],
+    queryKey: ['ai-latest', userProfile?.id],
     queryFn: async () => {
       try {
         const res = await api.ai.getLatest();
@@ -329,12 +330,17 @@ export default function HomePage() {
     ];
   }, [triggersData, userProfile, displayHabits.length]);
 
-  // AI Insight text
-  const aiInsightText =
-    aiInsightData?.content ||
-    (userProfile && displayHabits.length === 0
-      ? 'Welcome to StreakKeeper! Create your first habit and complete today’s check-in to earn your first +10 XP.'
-      : "You've been consistent with your reading habit! Try adding short bursts of meditation in the evening to improve your sleep.");
+  // AI Insight text tailored per account (generated server insight or personalized summary from this user's habits/triggers)
+  const aiInsightText = useMemo(() => {
+    if (aiInsightData?.content) {
+      return aiInsightData.content;
+    }
+    return buildPersonalizedHomeInsight({
+      userName: userProfile?.name,
+      habits: displayHabits,
+      triggers: triggersData,
+    });
+  }, [aiInsightData?.content, userProfile?.name, displayHabits, triggersData]);
 
   // Direct toggle on checkbox or Mark Done button click
   const handleToggleHabit = async (habitId: string) => {

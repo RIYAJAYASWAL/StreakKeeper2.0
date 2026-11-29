@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { CheckInStatus, FreezeReasonTag, HabitCategory, FrequencyType } from '@prisma/client';
 import { prisma } from '@/server/lib/prisma';
 import { POST as freezeHandler } from '@app/api/habits/[id]/freeze/route';
@@ -20,9 +20,11 @@ function freezeRequest(userId: string, habitId: string, body: object) {
   );
 }
 
+const createdFreezeUserIds: string[] = [];
+
 async function createFreezeUser(opts: { freezesRemaining: number; timezone?: string }) {
   const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  return prisma.user.create({
+  const user = await prisma.user.create({
     data: {
       email: `freeze_${suffix}@example.com`,
       name: 'Freeze Tester',
@@ -31,6 +33,8 @@ async function createFreezeUser(opts: { freezesRemaining: number; timezone?: str
       freezesResetAt: new Date(),
     },
   });
+  createdFreezeUserIds.push(user.id);
+  return user;
 }
 
 async function createDailyHabit(userId: string, startDate: Date, name: string) {
@@ -57,6 +61,14 @@ describe('POST /api/habits/:id/freeze and GET /api/freezes/status', () => {
     yesterday = addUtcDays(today, -1);
     tooOld = addUtcDays(today, -4);
   });
+
+  afterAll(async () => {
+    if (createdFreezeUserIds.length > 0) {
+      await prisma.user.deleteMany({
+        where: { id: { in: createdFreezeUserIds } },
+      });
+    }
+  }, 60000);
 
   it('rejects when no freezes are left', async () => {
     const user = await createFreezeUser({ freezesRemaining: 0 });

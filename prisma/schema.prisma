@@ -60,6 +60,14 @@ enum FriendshipStatus {
   ACCEPTED
 }
 
+enum NotificationType {
+  STREAK_FREEZE_ALERT
+  DAILY_CHECKIN_REMINDER
+  JOURNAL_REACTION
+  JOURNAL_COMMENT
+  WEEKLY_DIGEST
+}
+
 model User {
   id               String       @id @default(cuid())
   email            String       @unique
@@ -90,7 +98,12 @@ model User {
   sentFriendships  Friendship[]   @relation("FriendshipRequester")
   recvFriendships  Friendship[]   @relation("FriendshipAddressee")
   aiInsights       AiInsight[]
-  xpEvents         XpEvent[]
+  xpEvents               XpEvent[]
+  notifications          Notification[]
+  notifFreezeAlerts      Boolean      @default(true)
+  notifDailyCheckIn      Boolean      @default(true)
+  notifCommunityActivity Boolean      @default(true)
+  notifWeeklyDigest      Boolean      @default(false)
 
   @@index([email])
   @@index([createdAt])
@@ -374,4 +387,22 @@ model XpEvent {
   @@index([userId])
   @@index([type])
   @@index([createdAt])
+}
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  type      NotificationType
+  title     String
+  body      String
+  href      String?
+  dedupeKey String?
+  readAt    DateTime?
+  createdAt DateTime         @default(now())
+
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, readAt])
+  @@index([userId, createdAt])
 }

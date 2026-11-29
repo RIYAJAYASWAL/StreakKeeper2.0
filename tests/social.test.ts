@@ -511,6 +511,18 @@ describe('Social Features: Friends, Groups, and Similar People', () => {
       expect(person).not.toHaveProperty('timezone');
       expect(person).not.toHaveProperty('xp');
       expect(person).not.toHaveProperty('freezesRemaining');
+
+      // Synthetic test users are excluded from candidate query
+      expect(prisma.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            AND: [
+              { email: { not: { startsWith: 'freeze_' } } },
+              { email: { not: { startsWith: 'undo_' } } },
+            ],
+          }),
+        })
+      );
     });
   });
 

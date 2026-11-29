@@ -22,7 +22,11 @@ import {
 import { api } from '@/lib/api';
 import { useToast } from '@/components/ui/Toast';
 import { Skeleton } from '@/components/ui/Skeleton';
-import { DEMO_JOURNALS, JOURNAL_CATEGORY_META as categoryMeta } from '@/lib/demoJournals';
+import {
+  DEMO_JOURNALS,
+  JOURNAL_CATEGORY_META as categoryMeta,
+  resolveJournalImageUrl,
+} from '@/lib/demoJournals';
 import { useSharedHabits } from '@/lib/habitsStore';
 import { enqueueOfflineAction, isNavigatorOffline, isNetworkError } from '@/lib/offlineSync';
 
@@ -198,57 +202,57 @@ export default function JournalDetailPage() {
           {/* Header Area */}
           <div className="space-y-3.5 pb-5 border-b border-slate-100">
             {/* Category & Visibility Badges */}
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                className={`text-xs font-extrabold px-3 py-1 rounded-full border ${meta.bgAccent} ${meta.accent} flex items-center gap-1.5`}
-              >
-                {displayJournal.title.includes('Finding Balance') ? (
-                  <img src="/images/finding-balance.png" alt="Finding Balance" className="w-3.5 h-3.5 object-contain inline-block" />
-                ) : displayJournal.title.includes('Small Changes') ? (
-                  <img src="/images/small-changes.png" alt="Small Changes" className="w-3.5 h-3.5 object-contain inline-block" />
-                ) : displayJournal.title.includes('Fitness Journey') ? (
-                  <img src="/images/fitness-journey.png" alt="Fitness Journey" className="w-3.5 h-3.5 object-contain inline-block" />
-                ) : (
-                  <span>{meta.icon}</span>
-                )}
-                <span className="capitalize">{displayJournal.category.toLowerCase()}</span>
-              </span>
+            {(() => {
+              const journalImageUrl = resolveJournalImageUrl(displayJournal);
+              return (
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`text-xs font-extrabold px-3 py-1 rounded-full border ${meta.bgAccent} ${meta.accent} flex items-center gap-1.5`}
+                    >
+                      {journalImageUrl ? (
+                        <img
+                          src={journalImageUrl}
+                          alt={displayJournal.title}
+                          className="w-3.5 h-3.5 object-contain inline-block"
+                        />
+                      ) : (
+                        <span>{meta.icon}</span>
+                      )}
+                      <span className="capitalize">{displayJournal.category.toLowerCase()}</span>
+                    </span>
 
-              {displayJournal.visibility === 'PUBLIC' ? (
-                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200/60 flex items-center gap-1">
-                  <Globe className="w-3 h-3 text-emerald-500" />
-                  <span>Public</span>
-                </span>
-              ) : (
-                <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200/60 flex items-center gap-1">
-                  <Lock className="w-3 h-3 text-amber-500" />
-                  <span>Private</span>
-                </span>
-              )}
-            </div>
+                    {displayJournal.visibility === 'PUBLIC' ? (
+                      <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200/60 flex items-center gap-1">
+                        <Globe className="w-3 h-3 text-emerald-500" />
+                        <span>Public</span>
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200/60 flex items-center gap-1">
+                        <Lock className="w-3 h-3 text-amber-500" />
+                        <span>Private</span>
+                      </span>
+                    )}
+                  </div>
 
-            {/* Title */}
-            <div className="flex items-center gap-3.5">
-              {(displayJournal.imageUrl || displayJournal.title.includes('Finding Balance') || displayJournal.title.includes('Small Changes') || displayJournal.title.includes('Fitness Journey')) && (
-                <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[#FFF5F5] border border-slate-100/80 p-2 flex items-center justify-center shrink-0 shadow-2xs">
-                  <img
-                    src={
-                      displayJournal.imageUrl ||
-                      (displayJournal.title.includes('Fitness Journey')
-                        ? '/images/fitness-journey.png'
-                        : displayJournal.title.includes('Small Changes')
-                          ? '/images/small-changes.png'
-                          : '/images/finding-balance.png')
-                    }
-                    alt={displayJournal.title}
-                    className="w-full h-full object-contain"
-                  />
+                  {/* Title */}
+                  <div className="flex items-center gap-3.5">
+                    {journalImageUrl && (
+                      <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-[#FFF5F5] border border-slate-100/80 p-2 flex items-center justify-center shrink-0 shadow-2xs">
+                        <img
+                          src={journalImageUrl}
+                          alt={displayJournal.title}
+                          className="w-full h-full object-contain"
+                        />
+                      </div>
+                    )}
+                  <h1 className="text-2xl sm:text-3xl font-black text-navy-950 tracking-tight leading-tight">
+                    {displayJournal.title}
+                  </h1>
                 </div>
-              )}
-              <h1 className="text-2xl sm:text-3xl font-black text-navy-950 tracking-tight leading-tight">
-                {displayJournal.title}
-              </h1>
-            </div>
+              </>
+              );
+            })()}
 
             {/* Author & Timestamp */}
             <div className="flex items-center gap-3 text-xs sm:text-sm font-semibold text-slate-500">

@@ -18,6 +18,8 @@ import {
 import { api, AiInsightResponse } from '@/lib/api';
 import { useToast } from '@/components/ui/Toast';
 import { Skeleton } from '@/components/ui/Skeleton';
+import { useSharedHabits } from '@/lib/habitsStore';
+import { buildPersonalizedAiSuggestions } from '@/lib/insightUtils';
 
 export interface SuggestionItem {
   id: string;
@@ -121,10 +123,35 @@ export default function AiAssistantPage() {
   const queryClient = useQueryClient();
   const { error: showErrorToast, success: showSuccessToast } = useToast();
   const [activeModalItem, setActiveModalItem] = useState<SuggestionItem | null>(null);
+  const { habits: sharedHabits } = useSharedHabits();
 
-  // 1. Fetch latest insight
+  const { data: userProfile } = useQuery({
+    queryKey: ['user-profile'],
+    queryFn: async () => {
+      try {
+        const res = await api.me.get();
+        return res.user;
+      } catch {
+        return null;
+      }
+    },
+  });
+
+  const { data: triggersData } = useQuery({
+    queryKey: ['triggers', userProfile?.id],
+    queryFn: async () => {
+      try {
+        const res = await api.analytics.getTriggers();
+        return res.triggers;
+      } catch {
+        return null;
+      }
+    },
+  });
+
+  // 1. Fetch latest insight scoped to current account
   const { data: insightData, isLoading, isError } = useQuery({
-    queryKey: ['ai-insight'],
+    queryKey: ['ai-insight', userProfile?.id],
     queryFn: async () => {
       try {
         const res = await api.ai.getLatest();
@@ -147,7 +174,7 @@ export default function AiAssistantPage() {
       return res.insight;
     },
     onSuccess: (newInsight) => {
-      queryClient.setQueryData(['ai-insight'], newInsight);
+      queryClient.setQueryData(['ai-insight', userProfile?.id], newInsight);
       queryClient.invalidateQueries({ queryKey: ['ai-insight'] });
       queryClient.invalidateQueries({ queryKey: ['ai-latest'] });
       showSuccessToast(
@@ -179,13 +206,17 @@ export default function AiAssistantPage() {
     },
   });
 
-  // 3. Parsed suggestions or fallback
+  // 3. Parsed suggestions or account-specific fallback
   const suggestions = useMemo(() => {
     if (!insightData || !insightData.content) {
-      return DEFAULT_SUGGESTIONS;
+      return buildPersonalizedAiSuggestions({
+        userName: userProfile?.name,
+        habits: sharedHabits,
+        triggers: triggersData,
+      });
     }
     return parseInsightsToSuggestions(insightData.content);
-  }, [insightData]);
+  }, [insightData, userProfile?.name, sharedHabits, triggersData]);
 
   // Category style mapping matching reference screenshot
   const categoryConfig: Record<

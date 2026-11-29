@@ -23,6 +23,28 @@ export interface JournalItem {
   imageUrl?: string;
 }
 
+const JOURNAL_TITLE_IMAGES: Array<{ match: string; imageUrl: string }> = [
+  { match: 'Finding Balance', imageUrl: '/images/finding-balance.png' },
+  { match: 'Small Changes', imageUrl: '/images/small-changes.png' },
+  { match: 'Fitness Journey', imageUrl: '/images/fitness-journey.png' },
+  { match: 'Clarity in Stillness', imageUrl: '/images/meditation.png' },
+  { match: 'System Design Insights', imageUrl: '/images/settings.png' },
+];
+
+/**
+ * Resolve custom card/badge artwork for a journal entry by explicit imageUrl or title.
+ */
+export function resolveJournalImageUrl(journal: {
+  imageUrl?: string | null;
+  title: string;
+}): string | undefined {
+  if (journal.imageUrl) return journal.imageUrl;
+  const hit = JOURNAL_TITLE_IMAGES.find((entry) =>
+    journal.title.toLowerCase().includes(entry.match.toLowerCase())
+  );
+  return hit?.imageUrl;
+}
+
 export const JOURNAL_CATEGORY_META: Record<
   string,
   {

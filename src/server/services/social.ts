@@ -412,10 +412,14 @@ export async function getSimilarPeople(userId: string) {
     excludedUserIds.add(f.requesterId === userId ? f.addresseeId : f.requesterId);
   }
 
-  // 3. Find candidate users who share at least one category
+  // 3. Find candidate users who share at least one category (excluding synthetic test accounts)
   const candidates = await prisma.user.findMany({
     where: {
       id: { notIn: Array.from(excludedUserIds) },
+      AND: [
+        { email: { not: { startsWith: 'freeze_' } } },
+        { email: { not: { startsWith: 'undo_' } } },
+      ],
       habits: {
         some: {
           archivedAt: null,

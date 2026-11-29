@@ -295,6 +295,7 @@ const FROZEN_STORAGE_KEY = 'streakkeeper_frozen_v3';
 const MONTHLY_FREEZES_STORAGE_KEY = 'streakkeeper_monthly_freezes_v1';
 const JOURNAL_READ_DATE_STORAGE_KEY = 'streakkeeper_journal_read_date_v3';
 const ACTIVE_USER_STORAGE_KEY = 'streakkeeper_active_user_v1';
+const LAST_ACTIVE_DATE_STORAGE_KEY = 'streakkeeper_active_date_v1';
 const USER_INIT_KEY_PREFIX = 'streakkeeper_user_init_v1:';
 const EVENT_NAME = 'streakkeeper-habits-sync-v3';
 
@@ -369,17 +370,36 @@ export function loadStoredHabits(): SharedHabit[] {
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
       const storedFrozen = loadStoredFrozenDates();
+      const storedDates = loadStoredDates();
+      const todayStr = getTodayDateStr();
+      const activeDateKey = scopedKey(LAST_ACTIVE_DATE_STORAGE_KEY, activeUserId);
+      const lastActiveDate = storage.getItem(activeDateKey);
+      const isNewDay = Boolean(lastActiveDate && lastActiveDate !== todayStr);
       const weekDates = getCurrentWeekRange().dates;
       let changed = false;
       const normalized = parsed.map((h: SharedHabit) => {
+        const isDemo = h.id.startsWith('demo-');
         const isDemo2 = h.id === 'demo-2';
+        const isLocal = h.id.startsWith('local-');
+        const hasTodayDate = Array.isArray(storedDates[h.id]) && storedDates[h.id].includes(todayStr);
         const targetCount = isDemo2 ? 1 : (h.targetCount ?? 1);
-        const currentCount = isDemo2
-          ? (h.isCompleted || h.currentCount >= 1 ? 1 : 0)
-          : h.currentCount;
-        const isCompleted = isDemo2
-          ? (h.isCompleted || h.currentCount >= 1)
-          : h.isCompleted;
+        const isCompleted = isDemo
+          ? isDemo2
+            ? Boolean(h.isCompleted || (h.currentCount ?? 0) >= 1)
+            : Boolean(h.isCompleted)
+          : isLocal
+            ? hasTodayDate
+            : isNewDay && !hasTodayDate
+              ? false
+              : Boolean(h.isCompleted || hasTodayDate);
+        const rawCount = isNewDay && !hasTodayDate && !isDemo ? 0 : (h.currentCount ?? 0);
+        const currentCount = isCompleted
+          ? targetCount
+          : isDemo
+            ? 0
+            : rawCount >= targetCount
+              ? 0
+              : rawCount;
         const streakDays = isDemo2 && h.streakDays === 5 ? 6 : h.streakDays;
         const freshDots = computeWeeklyDots(isCompleted, streakDays);
         const habitFrozen = storedFrozen[h.id] || [];
@@ -409,6 +429,9 @@ export function loadStoredHabits(): SharedHabit[] {
           dots: freshDots,
         };
       });
+      if (lastActiveDate !== todayStr) {
+        storage.setItem(activeDateKey, todayStr);
+      }
       if (changed) {
         storage.setItem(key, JSON.stringify(normalized));
       }
@@ -681,6 +704,7 @@ export function saveState(
     storage.setItem(scopedKey(HABITS_STORAGE_KEY), JSON.stringify(habits));
     storage.setItem(scopedKey(XP_STORAGE_KEY), String(xp));
     storage.setItem(scopedKey(DATES_STORAGE_KEY), JSON.stringify(dates));
+    storage.setItem(scopedKey(LAST_ACTIVE_DATE_STORAGE_KEY), getTodayDateStr());
 
     window.dispatchEvent(
       new CustomEvent(EVENT_NAME, {
