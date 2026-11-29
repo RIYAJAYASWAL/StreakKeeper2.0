@@ -29,7 +29,10 @@ import { getAllTimezoneOptions, TimezoneOption } from '@/lib/timezones';
 import { Avatar } from '@/components/ui/Avatar';
 import {
   clearActiveStoreUser,
+  computeDashboardLongestStreak,
+  computeDashboardMaxStreak,
   computeEffectiveFreezesRemaining,
+  ensureStoreReadyForUser,
   levelFromXp,
   useSharedHabits,
 } from '@/lib/habitsStore';
@@ -38,7 +41,14 @@ type SettingsTab = 'account' | 'notifications' | 'privacy' | 'appearance' | 'hel
 
 export default function SettingsPage() {
   const queryClient = useQueryClient();
-  const { localFreezesUsed, xp: sharedXp, isLoaded: isSharedLoaded } = useSharedHabits();
+  const {
+    habits: sharedHabits,
+    maxStreak: sharedMaxStreak,
+    syncServerHabits,
+    localFreezesUsed,
+    xp: sharedXp,
+    isLoaded: isSharedLoaded,
+  } = useSharedHabits();
 
   // Active section tab
   const [activeTab, setActiveTab] = useState<SettingsTab>('account');
@@ -61,12 +71,13 @@ export default function SettingsPage() {
   const [shareMilestones, setShareMilestones] = useState(true);
   const [privacyToast, setPrivacyToast] = useState(false);
 
-  // Local-only state for Notifications
+  // Notification preferences state (synced with userProfile)
   const [freezeAlerts, setFreezeAlerts] = useState(true);
   const [dailyCheckIn, setDailyCheckIn] = useState(true);
   const [communityActivity, setCommunityActivity] = useState(true);
   const [weeklyDigest, setWeeklyDigest] = useState(false);
   const [notifToast, setNotifToast] = useState(false);
+  const [notifError, setNotifError] = useState<string | null>(null);
 
   // Local-only state for Appearance
   const [theme, setTheme] = useState<'cream' | 'midnight' | 'system'>('cream');
@@ -87,25 +98,63 @@ export default function SettingsPage() {
     },
   });
 
-  // Fetch habits to calculate real streak stats
-  const { data: habitsData } = useQuery<{ habits: HabitItem[] }>({
+  // Fetch habits using the same ['habits'] cache shape (HabitItem[]) as /home and /habits
+  const { data: habitsData } = useQuery<HabitItem[] | null>({
     queryKey: ['habits'],
     queryFn: async () => {
       try {
-        return await api.habits.list();
+        const res = await api.habits.list();
+        return res.habits;
       } catch {
-        return { habits: [] };
+        return null;
       }
     },
   });
 
-  // Populate form fields from profile
+  const habits = useMemo(() => {
+    if (Array.isArray(habitsData)) return habitsData;
+    const wrapped = habitsData as unknown as { habits?: HabitItem[] } | null | undefined;
+    return wrapped && Array.isArray(wrapped.habits) ? wrapped.habits : [];
+  }, [habitsData]);
+
+  useEffect(() => {
+    if (userProfile?.id) {
+      ensureStoreReadyForUser({
+        id: userProfile.id,
+        xp: userProfile.xp,
+        hasServerHabits: habits.length > 0,
+      });
+    }
+    if (habitsData !== undefined && habitsData !== null) {
+      syncServerHabits(habits);
+    }
+  }, [userProfile?.id, userProfile?.xp, habitsData, habits, syncServerHabits]);
+
+  // Populate form fields and notification preferences from profile
   useEffect(() => {
     if (userProfile) {
       setName(userProfile.name || 'Riya Jayaswal');
       setTimezone(userProfile.timezone || 'Asia/Kolkata');
+      setFreezeAlerts(userProfile.notifFreezeAlerts ?? true);
+      setDailyCheckIn(userProfile.notifDailyCheckIn ?? true);
+      setCommunityActivity(userProfile.notifCommunityActivity ?? true);
+      setWeeklyDigest(userProfile.notifWeeklyDigest ?? false);
     }
   }, [userProfile]);
+
+  // Honor ?tab=notifications query parameter when navigating from TopBar bell
+  useEffect(() => {
+    const tabParam = new URLSearchParams(window.location.search).get('tab');
+    if (
+      tabParam === 'account' ||
+      tabParam === 'notifications' ||
+      tabParam === 'privacy' ||
+      tabParam === 'appearance' ||
+      tabParam === 'help'
+    ) {
+      setActiveTab(tabParam);
+    }
+  }, []);
 
   // Click outside listener for timezone dropdown
   useEffect(() => {
@@ -184,6 +233,31 @@ export default function SettingsPage() {
     },
   });
 
+  const notifPrefsMutation = useMutation({
+    mutationFn: (patch: {
+      notifFreezeAlerts?: boolean;
+      notifDailyCheckIn?: boolean;
+      notifCommunityActivity?: boolean;
+      notifWeeklyDigest?: boolean;
+    }) => api.me.update(patch),
+    onSuccess: (res) => {
+      queryClient.setQueryData(['user-profile'], res.user);
+      queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      setNotifError(null);
+      setNotifToast(true);
+      setTimeout(() => setNotifToast(false), 2000);
+    },
+    onError: (err: any) => {
+      if (userProfile) {
+        setFreezeAlerts(userProfile.notifFreezeAlerts ?? true);
+        setDailyCheckIn(userProfile.notifDailyCheckIn ?? true);
+        setCommunityActivity(userProfile.notifCommunityActivity ?? true);
+        setWeeklyDigest(userProfile.notifWeeklyDigest ?? false);
+      }
+      setNotifError(err?.message || 'Failed to save notification preference');
+    },
+  });
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
@@ -193,16 +267,16 @@ export default function SettingsPage() {
     updateMutation.mutate({ name: name.trim(), timezone });
   };
 
-  // Streak calculations strictly from user habits (start at 0 for brand-new accounts)
-  const habits = habitsData?.habits || [];
-  const currentStreak =
-    habits.length > 0
-      ? Math.max(...habits.map((h) => h.streak?.current ?? 0), 0)
-      : 0;
-  const longestStreak =
-    habits.length > 0
-      ? Math.max(...habits.map((h) => h.streak?.longest ?? 0), 0)
-      : 0;
+  // Streak calculations combining server habits + shared store streaks (matching /home and /leaderboard)
+  const currentStreak = computeDashboardMaxStreak(
+    habits,
+    isSharedLoaded ? sharedMaxStreak : 0
+  );
+  const longestStreak = computeDashboardLongestStreak(
+    habits,
+    isSharedLoaded ? sharedHabits : [],
+    isSharedLoaded ? sharedMaxStreak : 0
+  );
   const frozenLeft = computeEffectiveFreezesRemaining(
     userProfile?.freezesRemaining,
     localFreezesUsed
@@ -565,7 +639,7 @@ export default function SettingsPage() {
               </form>
             )}
 
-            {/* ==================== TAB 2: NOTIFICATIONS (Local-Only + TODO) ==================== */}
+            {/* ==================== TAB 2: NOTIFICATIONS ==================== */}
             {activeTab === 'notifications' && (
               <div className="space-y-5">
                 <div>
@@ -573,98 +647,76 @@ export default function SettingsPage() {
                     Notification Preferences
                   </h3>
                   <p className="text-xs text-slate-500 font-medium mt-0.5">
-                    Choose what alerts and reminders you want to receive.
+                    Choose what in-app alerts and reminders you want to receive in your notification bell.
                   </p>
                 </div>
 
-                {/* Clear TODO Note */}
-                <div className="p-3 bg-sky-50/80 hover:bg-white backdrop-blur-xs border border-sky-200/80 hover:border-sky-300 rounded-xl text-sky-900 text-xs font-semibold flex items-start gap-2 transition-all duration-200 hover:shadow-md">
-                  <Info className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
-                  <div>
-                    <span className="font-extrabold block text-sky-950">TODO: Backend Notification Integration</span>
-                    Preferences below are simulated locally in your browser until server notification webhooks are active.
+                {notifError && (
+                  <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs font-bold text-rose-800 flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>{notifError}</span>
                   </div>
-                </div>
+                )}
 
                 {notifToast && (
                   <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-bold text-emerald-800 flex items-center gap-2">
                     <Check className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>Notification preferences saved locally!</span>
+                    <span>Notification preferences saved!</span>
                   </div>
                 )}
 
                 <div className="space-y-3 pt-1">
-                  {/* Streak Freeze Alert */}
-                  <div className="flex items-center justify-between p-3.5 bg-white/45 hover:bg-white backdrop-blur-sm rounded-xl border border-white/60 hover:border-white shadow-2xs hover:shadow-md transition-all duration-200">
-                    <div>
-                      <p className="text-xs sm:text-sm font-bold text-[#0B1635]">Streak Freeze Alerts</p>
-                      <p className="text-[11px] text-slate-500">Notify 2 hours before midnight if habits are unchecked</p>
+                  {[
+                    {
+                      key: 'notifFreezeAlerts' as const,
+                      title: 'Streak Freeze Alerts',
+                      description: 'Notify 2 hours before midnight if habits are unchecked',
+                      checked: freezeAlerts,
+                      setLocal: setFreezeAlerts,
+                    },
+                    {
+                      key: 'notifDailyCheckIn' as const,
+                      title: 'Daily Check-in Reminder',
+                      description: 'Evening reminder to log your daily progress',
+                      checked: dailyCheckIn,
+                      setLocal: setDailyCheckIn,
+                    },
+                    {
+                      key: 'notifCommunityActivity' as const,
+                      title: 'Journal Reactions & Comments',
+                      description: 'Notify when friends like or comment on your entries',
+                      checked: communityActivity,
+                      setLocal: setCommunityActivity,
+                    },
+                    {
+                      key: 'notifWeeklyDigest' as const,
+                      title: 'Weekly Consistency Digest',
+                      description: 'Sunday morning summary of habits completed and XP earned',
+                      checked: weeklyDigest,
+                      setLocal: setWeeklyDigest,
+                    },
+                  ].map((item) => (
+                    <div
+                      key={item.key}
+                      className="flex items-center justify-between p-3.5 bg-white/45 hover:bg-white backdrop-blur-sm rounded-xl border border-white/60 hover:border-white shadow-2xs hover:shadow-md transition-all duration-200"
+                    >
+                      <div>
+                        <p className="text-xs sm:text-sm font-bold text-[#0B1635]">{item.title}</p>
+                        <p className="text-[11px] text-slate-500">{item.description}</p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={item.checked}
+                        disabled={notifPrefsMutation.isPending}
+                        onChange={(e) => {
+                          const next = e.target.checked;
+                          item.setLocal(next);
+                          notifPrefsMutation.mutate({ [item.key]: next });
+                        }}
+                        className="w-4 h-4 accent-[#0B1635] cursor-pointer disabled:opacity-60"
+                      />
                     </div>
-                    <input
-                      type="checkbox"
-                      checked={freezeAlerts}
-                      onChange={(e) => {
-                        setFreezeAlerts(e.target.checked);
-                        setNotifToast(true);
-                        setTimeout(() => setNotifToast(false), 2000);
-                      }}
-                      className="w-4 h-4 accent-[#0B1635] cursor-pointer"
-                    />
-                  </div>
-
-                  {/* Daily Check-in Reminder */}
-                  <div className="flex items-center justify-between p-3.5 bg-white/45 hover:bg-white backdrop-blur-sm rounded-xl border border-white/60 hover:border-white shadow-2xs hover:shadow-md transition-all duration-200">
-                    <div>
-                      <p className="text-xs sm:text-sm font-bold text-[#0B1635]">Daily Check-in Reminder</p>
-                      <p className="text-[11px] text-slate-500">Evening reminder to log your daily progress</p>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={dailyCheckIn}
-                      onChange={(e) => {
-                        setDailyCheckIn(e.target.checked);
-                        setNotifToast(true);
-                        setTimeout(() => setNotifToast(false), 2000);
-                      }}
-                      className="w-4 h-4 accent-[#0B1635] cursor-pointer"
-                    />
-                  </div>
-
-                  {/* Community Likes & Comments */}
-                  <div className="flex items-center justify-between p-3.5 bg-white/45 hover:bg-white backdrop-blur-sm rounded-xl border border-white/60 hover:border-white shadow-2xs hover:shadow-md transition-all duration-200">
-                    <div>
-                      <p className="text-xs sm:text-sm font-bold text-[#0B1635]">Journal Reactions & Comments</p>
-                      <p className="text-[11px] text-slate-500">Notify when friends like or comment on your entries</p>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={communityActivity}
-                      onChange={(e) => {
-                        setCommunityActivity(e.target.checked);
-                        setNotifToast(true);
-                        setTimeout(() => setNotifToast(false), 2000);
-                      }}
-                      className="w-4 h-4 accent-[#0B1635] cursor-pointer"
-                    />
-                  </div>
-
-                  {/* Weekly Digest */}
-                  <div className="flex items-center justify-between p-3.5 bg-white/45 hover:bg-white backdrop-blur-sm rounded-xl border border-white/60 hover:border-white shadow-2xs hover:shadow-md transition-all duration-200">
-                    <div>
-                      <p className="text-xs sm:text-sm font-bold text-[#0B1635]">Weekly Consistency Digest</p>
-                      <p className="text-[11px] text-slate-500">Sunday morning summary of habits completed and XP earned</p>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={weeklyDigest}
-                      onChange={(e) => {
-                        setWeeklyDigest(e.target.checked);
-                        setNotifToast(true);
-                        setTimeout(() => setNotifToast(false), 2000);
-                      }}
-                      className="w-4 h-4 accent-[#0B1635] cursor-pointer"
-                    />
-                  </div>
+                  ))}
                 </div>
               </div>
             )}

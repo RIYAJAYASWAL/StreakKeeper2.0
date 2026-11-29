@@ -8,6 +8,7 @@ import { XP_RULES } from '@/server/domain/xp';
 import { awardXp } from '@/server/services/xp';
 import { config } from '@/server/lib/config';
 import { createCheckIn } from '@/server/services/checkins';
+import { notifyJournalComment, notifyJournalLike } from '@/server/services/notifications';
 
 export const createJournalSchema = z
   .object({
@@ -370,6 +371,14 @@ export async function toggleJournalLike(userId: string, journalId: string) {
     where: { journalId },
   });
 
+  if (liked) {
+    try {
+      await notifyJournalLike({ actorId: userId, journalId });
+    } catch {
+      // Never fail a journal reaction if notification dispatch fails
+    }
+  }
+
   return { liked, likeCount };
 }
 
@@ -466,6 +475,17 @@ export async function addJournalComment(
       },
     },
   });
+
+  try {
+    await notifyJournalComment({
+      actorId: userId,
+      journalId,
+      commentId: comment.id,
+      content: comment.content,
+    });
+  } catch {
+    // Never fail commenting if notification dispatch fails
+  }
 
   return comment;
 }

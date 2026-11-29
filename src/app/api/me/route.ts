@@ -10,10 +10,23 @@ const updateProfileSchema = z
       .string()
       .refine(isValidIANATimezone, 'Invalid IANA timezone identifier')
       .optional(),
+    notifFreezeAlerts: z.boolean().optional(),
+    notifDailyCheckIn: z.boolean().optional(),
+    notifCommunityActivity: z.boolean().optional(),
+    notifWeeklyDigest: z.boolean().optional(),
   })
-  .refine((data) => data.name !== undefined || data.timezone !== undefined, {
-    message: 'At least one field (name or timezone) must be provided to update',
-  });
+  .refine(
+    (data) =>
+      data.name !== undefined ||
+      data.timezone !== undefined ||
+      data.notifFreezeAlerts !== undefined ||
+      data.notifDailyCheckIn !== undefined ||
+      data.notifCommunityActivity !== undefined ||
+      data.notifWeeklyDigest !== undefined,
+    {
+      message: 'At least one profile or notification preference field must be provided to update',
+    }
+  );
 
 export const GET = withAuth(async (_req, { userId }) => {
   const profile = await getUserProfile(userId);

@@ -59,7 +59,28 @@ export interface UserProfile {
   xp: number;
   level: number;
   freezesRemaining: number;
+  notifFreezeAlerts?: boolean;
+  notifDailyCheckIn?: boolean;
+  notifCommunityActivity?: boolean;
+  notifWeeklyDigest?: boolean;
   image?: string | null;
+  createdAt: string;
+}
+
+export type NotificationType =
+  | 'STREAK_FREEZE_ALERT'
+  | 'DAILY_CHECKIN_REMINDER'
+  | 'JOURNAL_REACTION'
+  | 'JOURNAL_COMMENT'
+  | 'WEEKLY_DIGEST';
+
+export interface NotificationItem {
+  id: string;
+  type: NotificationType;
+  title: string;
+  body: string;
+  href?: string | null;
+  readAt?: string | null;
   createdAt: string;
 }
 
@@ -201,7 +222,14 @@ export const api = {
   // User Profile
   me: {
     get: () => request<{ user: UserProfile }>('/api/me'),
-    update: (data: { name?: string; timezone?: string }) =>
+    update: (data: {
+      name?: string;
+      timezone?: string;
+      notifFreezeAlerts?: boolean;
+      notifDailyCheckIn?: boolean;
+      notifCommunityActivity?: boolean;
+      notifWeeklyDigest?: boolean;
+    }) =>
       request<{ user: UserProfile }>('/api/me', {
         method: 'PATCH',
         body: JSON.stringify(data),
@@ -390,6 +418,22 @@ export const api = {
       if (res && res.insight !== undefined) return res as { insight: AiInsightResponse };
       return { insight: res as AiInsightResponse };
     },
+  },
+
+  // Notifications
+  notifications: {
+    list: (limit = 20) =>
+      request<{ notifications: NotificationItem[]; unreadCount: number }>(
+        `/api/notifications?limit=${limit}`
+      ),
+    markRead: (id: string) =>
+      request<{ success: boolean; unreadCount: number }>(`/api/notifications/${id}/read`, {
+        method: 'POST',
+      }),
+    markAllRead: () =>
+      request<{ success: boolean; unreadCount: number }>('/api/notifications', {
+        method: 'PATCH',
+      }),
   },
 
   // Health

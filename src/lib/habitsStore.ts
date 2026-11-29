@@ -346,6 +346,28 @@ export function computeDashboardMaxStreak(
   return Math.max(serverMax, sharedMaxStreak, 0);
 }
 
+export function computeDashboardLongestStreak(
+  serverHabits?: HabitItem[] | null,
+  sharedHabits: SharedHabit[] = [],
+  sharedMaxStreak: number = 0
+): number {
+  const serverLongest =
+    Array.isArray(serverHabits) && serverHabits.length > 0
+      ? Math.max(
+          ...serverHabits.map((h) => Math.max(h.streak?.longest ?? 0, h.streak?.current ?? 0)),
+          0
+        )
+      : 0;
+  const sharedLongest =
+    Array.isArray(sharedHabits) && sharedHabits.length > 0
+      ? Math.max(
+          ...sharedHabits.map((h) => Math.max(h.streak?.longest ?? 0, h.streakDays ?? 0)),
+          0
+        )
+      : 0;
+  return Math.max(serverLongest, sharedLongest, sharedMaxStreak, 0);
+}
+
 export function levelFromXp(xp: number): number {
   if (xp <= 0) return 1;
   let level = 1;

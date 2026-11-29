@@ -7,6 +7,7 @@ import {
   applyHabitProgressTransition,
   canClaimDailyJournalXp,
   clearActiveStoreUser,
+  computeDashboardLongestStreak,
   computeDashboardMaxStreak,
   computeEffectiveFreezesRemaining,
   computeFreezesUsedThisMonth,
@@ -386,6 +387,45 @@ describe('monthly freeze allowance and persistence', () => {
 
     const loaded = loadStoredHabits();
     expect(loaded.every((h) => h.isCompleted === false && h.currentCount === 0)).toBe(true);
+  });
+
+  it('computes Settings/Dashboard current and longest streaks across server and shared habits', () => {
+    const serverHabit: HabitItem = {
+      id: 'srv-streak-1',
+      userId: 'user-alexa',
+      name: 'Sing',
+      category: 'MINDFULNESS',
+      description: null,
+      frequencyType: 'DAILY',
+      targetPerPeriod: null,
+      daysOfWeek: [],
+      intervalDays: null,
+      startDate: '2026-11-20T00:00:00.000Z',
+      createdAt: '2026-11-20T00:00:00.000Z',
+      streak: { current: 2, longest: 6, lastCountedDate: null },
+    };
+
+    expect(computeDashboardMaxStreak([], 4)).toBe(4);
+    expect(
+      computeDashboardLongestStreak(
+        [serverHabit],
+        [
+          {
+            id: 'local-1',
+            name: 'Meditate',
+            category: 'MINDFULNESS',
+            frequencyType: 'DAILY',
+            subtitle: 'Daily',
+            currentCount: 1,
+            targetCount: 1,
+            isCompleted: true,
+            streakDays: 8,
+            dots: ['NONE', 'NONE', 'NONE', 'NONE', 'NONE', 'NONE', 'COMPLETED'],
+          },
+        ],
+        8
+      )
+    ).toBe(8);
   });
 });
 

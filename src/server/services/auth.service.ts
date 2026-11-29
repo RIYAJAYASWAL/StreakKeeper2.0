@@ -14,7 +14,28 @@ export interface RegisterUserInput {
 export interface UpdateUserProfileInput {
   name?: string;
   timezone?: string;
+  notifFreezeAlerts?: boolean;
+  notifDailyCheckIn?: boolean;
+  notifCommunityActivity?: boolean;
+  notifWeeklyDigest?: boolean;
 }
+
+const USER_PROFILE_SELECT = {
+  id: true,
+  email: true,
+  name: true,
+  timezone: true,
+  xp: true,
+  level: true,
+  freezesRemaining: true,
+  freezesResetAt: true,
+  notifFreezeAlerts: true,
+  notifDailyCheckIn: true,
+  notifCommunityActivity: true,
+  notifWeeklyDigest: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
 
 export async function registerUser(input: RegisterUserInput) {
   const normalizedEmail = input.email.toLowerCase().trim();
@@ -91,18 +112,7 @@ export async function authenticateCredentials(email: string, password: string) {
 export async function getUserProfile(userId: string) {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: {
-      id: true,
-      email: true,
-      name: true,
-      timezone: true,
-      xp: true,
-      level: true,
-      freezesRemaining: true,
-      freezesResetAt: true,
-      createdAt: true,
-      updatedAt: true,
-    },
+    select: USER_PROFILE_SELECT,
   });
 
   if (!user) {
@@ -137,19 +147,20 @@ export async function updateUserProfile(userId: string, input: UpdateUserProfile
     data: {
       ...(input.name !== undefined ? { name: input.name.trim() } : {}),
       ...(input.timezone !== undefined ? { timezone: input.timezone.trim() } : {}),
+      ...(input.notifFreezeAlerts !== undefined
+        ? { notifFreezeAlerts: input.notifFreezeAlerts }
+        : {}),
+      ...(input.notifDailyCheckIn !== undefined
+        ? { notifDailyCheckIn: input.notifDailyCheckIn }
+        : {}),
+      ...(input.notifCommunityActivity !== undefined
+        ? { notifCommunityActivity: input.notifCommunityActivity }
+        : {}),
+      ...(input.notifWeeklyDigest !== undefined
+        ? { notifWeeklyDigest: input.notifWeeklyDigest }
+        : {}),
     },
-    select: {
-      id: true,
-      email: true,
-      name: true,
-      timezone: true,
-      xp: true,
-      level: true,
-      freezesRemaining: true,
-      freezesResetAt: true,
-      createdAt: true,
-      updatedAt: true,
-    },
+    select: USER_PROFILE_SELECT,
   });
 
   return user;
