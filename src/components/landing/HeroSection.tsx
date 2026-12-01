@@ -56,7 +56,7 @@ export function HeroSection() {
             </p>
           </div>
 
-          {/* ================= RIGHT COLUMN: TILTED DASHBOARD CARD ================= */}
+          {/* ================ RIGHT COLUMN: TILTED DASHBOARD CARD ================ */}
           <div className="lg:col-span-6 xl:col-span-7 flex justify-center lg:justify-end mt-4 lg:mt-0">
             <DashboardPreview />
           </div>
